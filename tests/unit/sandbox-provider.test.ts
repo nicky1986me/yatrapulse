@@ -138,4 +138,33 @@ describe('SandboxRailProvider booking & PNR lifecycle', () => {
     expect(firstAc.displayStatus).toBe('GNWL 1');
     expect(firstAc.prediction.probability).toBeLessThan(100);
   });
+
+  it('supports Chhattisgarh hubs (CPH, BSP, R) including 1-letter code R and Confirm-First alternates', async () => {
+    const provider = new SandboxRailProvider(createSandboxStore(), () => new Date('2026-11-27T06:00:00Z'));
+
+    const cphMatches = await provider.searchStations('cph');
+    expect(cphMatches[0]?.code).toBe('CPH');
+
+    const rMatches = await provider.searchStations('r');
+    expect(rMatches[0]?.code).toBe('R');
+
+    const cphToCsmt = await provider.searchTrains({
+      from: 'CPH',
+      to: 'CSMT',
+      date: '2026-12-05',
+      quota: 'GN',
+    });
+    expect(cphToCsmt.trains.length).toBeGreaterThanOrEqual(2);
+    expect(
+      cphToCsmt.alternateRoutes.some((alt) => alt.kind === 'BOARDING_EXTEND')
+    ).toBe(true);
+
+    const cphToR = await provider.searchTrains({
+      from: 'CPH',
+      to: 'R',
+      date: '2026-12-05',
+      quota: 'GN',
+    });
+    expect(cphToR.trains.length).toBeGreaterThan(0);
+  });
 });

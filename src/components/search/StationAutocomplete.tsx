@@ -150,7 +150,7 @@ export function StationAutocomplete({
         >
           {results.length === 0 ? (
             <div className="px-3 py-4 text-center text-xs text-[#64748B]">
-              No matching rail hubs found. Try NDLS, MMCT, BSB, SBC, HWH.
+              No matching rail hubs found. Try NDLS, MMCT, CPH, BSP, R, HWH, SBC.
             </div>
           ) : (
             results.map((station, index) => (

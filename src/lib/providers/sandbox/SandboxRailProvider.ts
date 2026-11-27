@@ -73,7 +73,7 @@ function hashCreateRequest(cmd: CreateBookingCommand): string {
   return createHash('sha256').update(JSON.stringify(cmd.request)).digest('hex');
 }
 
-const REMOTE_LOCATION_TRAINS = new Set(['12952', '12954', '12302', '22436']);
+const REMOTE_LOCATION_TRAINS = new Set(['12952', '12954', '12302', '22436', '12810']);
 
 export class SandboxRailProvider implements TravelProviderAdapter {
   private readonly store: SandboxStore;

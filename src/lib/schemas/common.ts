@@ -22,7 +22,7 @@ export const StationCodeSchema = z
   .string()
   .trim()
   .toUpperCase()
-  .regex(/^[A-Z0-9]{2,6}$/, 'Station code must be 2-6 uppercase letters or digits');
+  .regex(/^[A-Z0-9]{1,6}$/, 'Station code must be 1-6 uppercase letters or digits');
 
 export const TrainNumberSchema = z
   .string()
