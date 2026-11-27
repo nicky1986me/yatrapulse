@@ -25,7 +25,7 @@ node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
 1. Push the `yatrapulse` directory to a GitHub repository.
 2. Open [Render Dashboard](https://dashboard.render.com) -> **New** -> **Blueprint**.
 3. Connect your GitHub repository and approve the Blueprint (`yatrapulse`).
-4. Render builds with `npm ci && npm run build`, starts with `npm run start`, and generates a unique `SESSION_SECRET`.
+4. Render builds with `npm ci --include=dev && npm run build`, starts with `npm run start`, and generates a unique `SESSION_SECRET`.
 
 > Note: Render's `free` plan spins down after 15 minutes of inactivity, which clears in-memory `SandboxStore` demo bookings. Upgrade to `starter` for always-on memory or attach PostgreSQL + Redis for persistence.
 

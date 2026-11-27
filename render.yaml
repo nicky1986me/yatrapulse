@@ -4,7 +4,7 @@ services:
     runtime: node
     # Switch to `starter` for always-on uptime so in-memory Sandbox bookings do not sleep after idle
     plan: free
-    buildCommand: npm ci && npm run build
+    buildCommand: npm ci --include=dev && npm run build
     startCommand: npm run start
     healthCheckPath: /api/health
     envVars:
