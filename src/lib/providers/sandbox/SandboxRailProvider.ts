@@ -1,0 +1,962 @@
+import { createHash, randomUUID } from 'node:crypto';
+import type {
+  AvailabilityStatus,
+  BookingRecord,
+  ClassAvailability,
+  ClassCode,
+  ExploreQuery,
+  FareBreakdown,
+  FlightOption,
+  HotelOption,
+  PnrRecord,
+  QuotaCode,
+  Station,
+  TrainSearchQuery,
+  TrainService,
+} from '@/lib/schemas';
+import type {
+  BookingListQuery,
+  CancellationResult,
+  CreateBookingCommand,
+  FareQuoteQuery,
+  TrainSearchResult,
+  TravelProviderAdapter,
+  TravelProviderCapabilities,
+} from '../travel-provider.port';
+import { calculateConfirmationPrediction } from '@/lib/domain/confirmation-predictor';
+import {
+  calculateCancellationRefund,
+  calculateFareBreakdown,
+} from '@/lib/domain/fare-calculator';
+import { allocatePassengers, generatePnr } from '@/lib/domain/pnr-allocator';
+import {
+  parseMinutes,
+  recommendAlternateRoutes,
+  type BoardingExtensionCandidate,
+  type SplitLegCandidate,
+} from '@/lib/domain/alternate-route-recommender';
+import {
+  ConflictError,
+  ForbiddenError,
+  NotFoundError,
+  ValidationError,
+} from '@/lib/http/errors';
+import { SEED_STATIONS, STATION_BY_CODE } from './seed-stations';
+import { SEED_TRAINS, type SeedClassProfile, type SeedTrainTemplate } from './seed-trains';
+import { SEED_FLIGHTS, SEED_HOTELS } from './seed-explore';
+import {
+  inventoryKey,
+  MAX_SANDBOX_BOOKINGS,
+  type SandboxStore,
+} from './sandbox-store';
+
+function diffDaysUtc(dateIso: string, now: Date): number {
+  const target = new Date(`${dateIso}T00:00:00Z`).getTime();
+  const todayUtc = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+  return Math.max(0, Math.round((target - todayUtc) / (24 * 60 * 60 * 1000)));
+}
+
+function formatDisplayStatus(
+  status: AvailabilityStatus,
+  availableCount: number,
+  waitlistPosition: number,
+  racPosition: number
+): string {
+  if (status === 'AVL') return `AVL ${availableCount}`;
+  if (status === 'RAC') return `RAC ${racPosition}`;
+  if (status === 'REGRET') return 'REGRET';
+  if (status === 'CANCELLED') return 'CANCELLED';
+  return `${status} ${waitlistPosition}`;
+}
+
+function hashCreateRequest(cmd: CreateBookingCommand): string {
+  return createHash('sha256').update(JSON.stringify(cmd.request)).digest('hex');
+}
+
+const REMOTE_LOCATION_TRAINS = new Set(['12952', '12954', '12302', '22436']);
+
+export class SandboxRailProvider implements TravelProviderAdapter {
+  private readonly store: SandboxStore;
+  private readonly now: () => Date;
+
+  constructor(store: SandboxStore, now: () => Date = () => new Date()) {
+    this.store = store;
+    this.now = now;
+  }
+
+  getCapabilities(): TravelProviderCapabilities {
+    return {
+      mode: 'sandbox',
+      providerName: 'YatraPulse Sandbox Engine (PSP-Adapter Ready)',
+      isLiveInventory: false,
+      notice:
+        'Demo / Sandbox Inventory — bookings generate synthetic PNRs and zero real charges.',
+    };
+  }
+
+  async searchStations(query: string, limit = 10): Promise<Station[]> {
+    const clean = query.trim().toLowerCase();
+    if (!clean) {
+      return SEED_STATIONS.filter((s) => s.isMajorHub).slice(0, limit);
+    }
+
+    return SEED_STATIONS.map((station) => {
+      const codeLower = station.code.toLowerCase();
+      const nameLower = station.name.toLowerCase();
+      const cityLower = station.city.toLowerCase();
+      const aliasMatch = station.aliases.some((a) => a.toLowerCase().includes(clean));
+
+      let score = 0;
+      if (codeLower === clean) score = 100;
+      else if (codeLower.startsWith(clean)) score = 90;
+      else if (cityLower.startsWith(clean)) score = 80;
+      else if (nameLower.includes(clean)) score = 60;
+      else if (aliasMatch) score = 50;
+
+      return { station, score };
+    })
+      .filter((entry) => entry.score > 0)
+      .sort((a, b) => b.score - a.score || Number(b.station.isMajorHub) - Number(a.station.isMajorHub))
+      .slice(0, limit)
+      .map((entry) => entry.station);
+  }
+
+  private resolveSegment(
+    template: SeedTrainTemplate,
+    fromCode: string,
+    toCode: string
+  ) {
+    const fromIdx = template.stops.findIndex((s) => s.stationCode === fromCode);
+    const toIdx = template.stops.findIndex((s) => s.stationCode === toCode);
+    if (fromIdx === -1 || toIdx === -1 || fromIdx >= toIdx) {
+      return null;
+    }
+
+    const originStop = template.stops[fromIdx]!;
+    const destStop = template.stops[toIdx]!;
+    const stops = template.stops.slice(fromIdx, toIdx + 1);
+    const distanceKm = Math.max(40, destStop.distanceKm - originStop.distanceKm);
+    const fullDistanceKm = Math.max(
+      1,
+      template.stops[template.stops.length - 1]!.distanceKm
+    );
+    const distanceRatio = Math.max(0.25, distanceKm / fullDistanceKm);
+    const depMins = parseMinutes(originStop.departureTime, originStop.dayOffset);
+    const arrMins = parseMinutes(destStop.arrivalTime, destStop.dayOffset);
+    const durationMinutes = Math.max(30, arrMins - depMins);
+
+    return {
+      fromIdx,
+      toIdx,
+      originStop,
+      destStop,
+      stops,
+      distanceKm,
+      distanceRatio,
+      durationMinutes,
+      arrivalDayOffset: destStop.dayOffset - originStop.dayOffset,
+    };
+  }
+
+  private buildClassAvailability(
+    template: SeedTrainTemplate,
+    profile: SeedClassProfile,
+    distanceRatio: number,
+    journeyDate: string,
+    quota: QuotaCode,
+    passengerCount = 1,
+    isIntermediateOrigin = false
+  ): ClassAvailability {
+    const key = inventoryKey(template.trainNumber, journeyDate, profile.classCode, quota);
+    const override = this.store.inventoryOverrides.get(key);
+
+    let status: AvailabilityStatus = profile.status;
+    let availableCount = override ? override.availableCount : profile.availableCount;
+    let waitlistPosition = override ? override.waitlistCount : profile.waitlistPosition;
+    let racPosition = override ? override.racCount : profile.racPosition;
+
+    if (override) {
+      if (availableCount > 0) {
+        status = 'AVL';
+      } else if (racPosition > 0 && profile.status === 'RAC') {
+        status = 'RAC';
+      } else {
+        status = profile.status === 'AVL' || profile.status === 'RAC' ? 'GNWL' : profile.status;
+        waitlistPosition = Math.max(1, waitlistPosition + 1);
+      }
+    } else if (
+      isIntermediateOrigin &&
+      quota === 'GN' &&
+      REMOTE_LOCATION_TRAINS.has(template.trainNumber)
+    ) {
+      // Model realistic Remote Location Waitlist (RLWL) on intermediate trunk stops.
+      status = 'RLWL';
+      availableCount = 0;
+      waitlistPosition = profile.classCode === '1A' ? 3 : 8;
+    } else if (quota === 'TQ' || quota === 'PT') {
+      if (status === 'AVL') {
+        availableCount = Math.max(2, Math.floor(availableCount * 0.35));
+      } else {
+        status = 'TQWL';
+        waitlistPosition = Math.max(4, Math.floor(waitlistPosition * 0.6));
+      }
+    }
+
+    const scaledBase = Math.max(95, Math.round(profile.baseFarePerPax * distanceRatio));
+    const fare = calculateFareBreakdown({
+      baseFarePerPax: scaledBase,
+      trainType: template.trainType,
+      classCode: profile.classCode,
+      quota,
+      passengerCount,
+      freeCancellation: false,
+    });
+
+    const daysToDeparture = diffDaysUtc(journeyDate, this.now());
+    const position =
+      status === 'AVL'
+        ? availableCount
+        : status === 'RAC'
+          ? racPosition
+          : waitlistPosition;
+
+    const prediction = calculateConfirmationPrediction({
+      status,
+      position,
+      classCode: profile.classCode,
+      daysToDeparture,
+    });
+
+    return {
+      classCode: profile.classCode,
+      quota,
+      status,
+      displayStatus: formatDisplayStatus(status, availableCount, waitlistPosition, racPosition),
+      availableCount,
+      waitlistPosition,
+      racPosition,
+      fare,
+      prediction,
+      lastUpdatedIso: this.now().toISOString(),
+    };
+  }
+
+  private findDirectTrains(
+    fromCode: string,
+    toCode: string,
+    journeyDate: string,
+    quota: QuotaCode,
+    classCode?: ClassCode
+  ): TrainService[] {
+    const origin = STATION_BY_CODE.get(fromCode);
+    const destination = STATION_BY_CODE.get(toCode);
+    if (!origin || !destination) return [];
+
+    const results: TrainService[] = [];
+    for (const template of SEED_TRAINS) {
+      const seg = this.resolveSegment(template, fromCode, toCode);
+      if (!seg) continue;
+
+      const isIntermediateOrigin = seg.fromIdx > 0;
+      const classes = template.classes
+        .filter((c) => !classCode || c.classCode === classCode)
+        .map((c) =>
+          this.buildClassAvailability(
+            template,
+            c,
+            seg.distanceRatio,
+            journeyDate,
+            quota,
+            1,
+            isIntermediateOrigin
+          )
+        );
+      if (classes.length === 0) continue;
+
+      results.push({
+        trainNumber: template.trainNumber,
+        trainName: template.trainName,
+        trainType: template.trainType,
+        origin,
+        destination,
+        departureTime: seg.originStop.departureTime,
+        arrivalTime: seg.destStop.arrivalTime,
+        arrivalDayOffset: seg.arrivalDayOffset,
+        durationMinutes: seg.durationMinutes,
+        distanceKm: seg.distanceKm,
+        punctualityScore: template.punctualityScore,
+        hasPantry: template.hasPantry,
+        runningDays: [...template.runningDays],
+        stops: [...seg.stops],
+        classes,
+      });
+    }
+
+    return results.sort((a, b) => a.departureTime.localeCompare(b.departureTime));
+  }
+
+  private collectBoardingExtensions(
+    fromCode: string,
+    toCode: string,
+    journeyDate: string,
+    quota: QuotaCode,
+    directTrains: readonly TrainService[]
+  ): BoardingExtensionCandidate[] {
+    const candidates: BoardingExtensionCandidate[] = [];
+    for (const direct of directTrains) {
+      const hasWaitlisted = direct.classes.some((c) => c.prediction.probability < 75);
+      if (!hasWaitlisted) continue;
+
+      const template = SEED_TRAINS.find((t) => t.trainNumber === direct.trainNumber);
+      if (!template) continue;
+      const fromIdx = template.stops.findIndex((s) => s.stationCode === fromCode);
+      if (fromIdx <= 0) continue;
+
+      const rootCode = template.stops[0]!.stationCode;
+      const rootOrigin = STATION_BY_CODE.get(rootCode);
+      const destStation = STATION_BY_CODE.get(toCode);
+      const seg = this.resolveSegment(template, rootCode, toCode);
+      if (!rootOrigin || !destStation || !seg) continue;
+
+      const classes = template.classes.map((c) =>
+        this.buildClassAvailability(template, c, seg.distanceRatio, journeyDate, quota, 1, false)
+      );
+      if (!classes.some((c) => c.prediction.probability >= 85)) continue;
+
+      candidates.push({
+        boardingStationCode: fromCode,
+        train: {
+          trainNumber: template.trainNumber,
+          trainName: template.trainName,
+          trainType: template.trainType,
+          origin: rootOrigin,
+          destination: destStation,
+          departureTime: seg.originStop.departureTime,
+          arrivalTime: seg.destStop.arrivalTime,
+          arrivalDayOffset: seg.arrivalDayOffset,
+          durationMinutes: seg.durationMinutes,
+          distanceKm: seg.distanceKm,
+          punctualityScore: template.punctualityScore,
+          hasPantry: template.hasPantry,
+          runningDays: [...template.runningDays],
+          stops: [...seg.stops],
+          classes,
+        },
+      });
+    }
+    return candidates;
+  }
+
+  private collectSplitCandidates(
+    fromCode: string,
+    toCode: string,
+    journeyDate: string,
+    quota: QuotaCode
+  ): { firstLegs: SplitLegCandidate[]; secondLegs: SplitLegCandidate[] } {
+    const firstLegs: SplitLegCandidate[] = [];
+    const secondLegs: SplitLegCandidate[] = [];
+
+    for (const template of SEED_TRAINS) {
+      for (let i = 0; i < template.stops.length; i += 1) {
+        const stopA = template.stops[i]!;
+        for (let j = i + 1; j < template.stops.length; j += 1) {
+          const stopB = template.stops[j]!;
+          if (stopA.stationCode === fromCode && stopB.stationCode !== toCode) {
+            const seg = this.resolveSegment(template, fromCode, stopB.stationCode);
+            if (!seg) continue;
+            for (const c of template.classes) {
+              const avail = this.buildClassAvailability(
+                template,
+                c,
+                seg.distanceRatio,
+                journeyDate,
+                quota,
+                1,
+                seg.fromIdx > 0
+              );
+              if (avail.prediction.probability >= 75) {
+                firstLegs.push({
+                  trainNumber: template.trainNumber,
+                  trainName: template.trainName,
+                  from: fromCode,
+                  to: stopB.stationCode,
+                  departureTime: seg.originStop.departureTime,
+                  arrivalTime: seg.destStop.arrivalTime,
+                  arrivalDayOffset: seg.arrivalDayOffset,
+                  classCode: avail.classCode,
+                  displayStatus: avail.displayStatus,
+                  fareInr: avail.fare.totalFareInr,
+                  probability: avail.prediction.probability,
+                  prediction: avail.prediction,
+                });
+                break;
+              }
+            }
+          }
+          if (stopA.stationCode !== fromCode && stopB.stationCode === toCode) {
+            const seg = this.resolveSegment(template, stopA.stationCode, toCode);
+            if (!seg) continue;
+            for (const c of template.classes) {
+              const avail = this.buildClassAvailability(
+                template,
+                c,
+                seg.distanceRatio,
+                journeyDate,
+                quota,
+                1,
+                seg.fromIdx > 0
+              );
+              if (avail.prediction.probability >= 75) {
+                secondLegs.push({
+                  trainNumber: template.trainNumber,
+                  trainName: template.trainName,
+                  from: stopA.stationCode,
+                  to: toCode,
+                  departureTime: seg.originStop.departureTime,
+                  arrivalTime: seg.destStop.arrivalTime,
+                  arrivalDayOffset: seg.arrivalDayOffset,
+                  classCode: avail.classCode,
+                  displayStatus: avail.displayStatus,
+                  fareInr: avail.fare.totalFareInr,
+                  probability: avail.prediction.probability,
+                  prediction: avail.prediction,
+                });
+                break;
+              }
+            }
+          }
+        }
+      }
+    }
+
+    return { firstLegs, secondLegs };
+  }
+
+  async searchTrains(query: TrainSearchQuery): Promise<TrainSearchResult> {
+    const from = STATION_BY_CODE.get(query.from);
+    const to = STATION_BY_CODE.get(query.to);
+
+    if (!from) {
+      throw new NotFoundError('STATION_NOT_FOUND', `Unknown origin station: ${query.from}`);
+    }
+    if (!to) {
+      throw new NotFoundError('STATION_NOT_FOUND', `Unknown destination station: ${query.to}`);
+    }
+
+    const trains = this.findDirectTrains(
+      from.code,
+      to.code,
+      query.date,
+      query.quota,
+      query.classCode
+    );
+
+    const fullCatalogDirect = query.classCode
+      ? this.findDirectTrains(from.code, to.code, query.date, query.quota)
+      : trains;
+
+    const nearbyTrains: TrainService[] = [];
+    if (from.nearbyGroup || to.nearbyGroup) {
+      const fromAlts = from.nearbyGroup
+        ? SEED_STATIONS.filter((s) => s.nearbyGroup === from.nearbyGroup)
+        : [from];
+      const toAlts = to.nearbyGroup
+        ? SEED_STATIONS.filter((s) => s.nearbyGroup === to.nearbyGroup)
+        : [to];
+
+      for (const altFrom of fromAlts) {
+        for (const altTo of toAlts) {
+          if (altFrom.code === from.code && altTo.code === to.code) continue;
+          nearbyTrains.push(
+            ...this.findDirectTrains(altFrom.code, altTo.code, query.date, query.quota)
+          );
+        }
+      }
+    }
+
+    const { firstLegs, secondLegs } = this.collectSplitCandidates(
+      from.code,
+      to.code,
+      query.date,
+      query.quota
+    );
+
+    const boardingExtensions = this.collectBoardingExtensions(
+      from.code,
+      to.code,
+      query.date,
+      query.quota,
+      fullCatalogDirect
+    );
+
+    const alternateRoutes = recommendAlternateRoutes({
+      from: from.code,
+      to: to.code,
+      preferredClass: query.classCode,
+      directTrains: fullCatalogDirect,
+      firstLegs,
+      secondLegs,
+      nearbyTrains,
+      boardingExtensions,
+    });
+
+    return {
+      route: { from, to, journeyDate: query.date },
+      trains,
+      alternateRoutes,
+    };
+  }
+
+  async lookupPnr(pnr: string): Promise<PnrRecord | null> {
+    return this.store.pnrs.get(pnr) ?? null;
+  }
+
+  isBookingOwnedBy(pnr: string, sessionId: string): boolean {
+    const booking = this.store.bookings.get(pnr);
+    return Boolean(booking && booking.sessionId === sessionId);
+  }
+
+  async simulateChartPreparation(pnr: string, sessionId: string): Promise<PnrRecord> {
+    const record = this.store.pnrs.get(pnr);
+    if (!record) {
+      throw new NotFoundError('PNR_NOT_FOUND', `No PNR record found for ${pnr}`);
+    }
+
+    if (record.source === 'SANDBOX_USER' && !this.isBookingOwnedBy(pnr, sessionId)) {
+      throw new ForbiddenError('FORBIDDEN', 'You can only simulate chart prep for your own bookings');
+    }
+
+    if (record.overallStatus === 'CANCELLED') {
+      throw new ConflictError('ALREADY_CANCELLED', 'Cancelled PNRs cannot undergo chart preparation');
+    }
+
+    if (record.chartStatus === 'CHART_PREPARED') {
+      throw new ConflictError('ALREADY_CHARTED', `Chart is already prepared for PNR ${pnr}`);
+    }
+
+    const shouldConfirm =
+      record.overallStatus === 'RAC' ||
+      record.overallStatus === 'CONFIRMED' ||
+      (record.prediction?.probability ?? 0) >= 50;
+
+    let updatedPassengers = record.passengers;
+    let nextStatus = record.overallStatus;
+
+    if (shouldConfirm) {
+      const upgraded = allocatePassengers({
+        inputs: record.passengers.map((p) => ({
+          name: p.name,
+          age: p.age,
+          gender: p.gender,
+          berthPreference: p.berthPreference,
+        })),
+        classCode: record.classCode,
+        availableCount: record.passengers.length,
+        currentWaitlist: 0,
+        currentRac: 0,
+        poolStatus: 'AVL',
+      });
+      updatedPassengers = record.passengers.map((orig, idx) => {
+        const next = upgraded.passengers[idx]!;
+        return {
+          ...orig,
+          currentStatus: next.currentStatus,
+          coach: next.coach,
+          berthNumber: next.berthNumber,
+          berthType: next.berthType,
+        };
+      });
+      nextStatus = 'CONFIRMED';
+    }
+
+    const updatedRecord: PnrRecord = {
+      ...record,
+      chartStatus: 'CHART_PREPARED',
+      overallStatus: nextStatus,
+      passengers: updatedPassengers,
+      prediction: calculateConfirmationPrediction({
+        status: nextStatus === 'CONFIRMED' ? 'AVL' : 'GNWL',
+        position: nextStatus === 'CONFIRMED' ? 1 : 12,
+        classCode: record.classCode,
+        daysToDeparture: 0,
+      }),
+      lastSyncedIso: this.now().toISOString(),
+    };
+
+    this.store.pnrs.set(pnr, updatedRecord);
+
+    const userBooking = this.store.bookings.get(pnr);
+    if (userBooking) {
+      this.store.bookings.set(pnr, {
+        ...userBooking,
+        passengers: updatedPassengers,
+        bookingStatus: nextStatus === 'CONFIRMED' ? 'CONFIRMED' : userBooking.bookingStatus,
+      });
+    }
+
+    return updatedRecord;
+  }
+
+  async quoteFare(input: FareQuoteQuery): Promise<FareBreakdown> {
+    const template = SEED_TRAINS.find((t) => t.trainNumber === input.trainNumber);
+    if (!template) {
+      throw new NotFoundError('TRAIN_NOT_FOUND', `Train ${input.trainNumber} not found`);
+    }
+    const cls = template.classes.find((c) => c.classCode === input.classCode);
+    if (!cls) {
+      throw new NotFoundError(
+        'CLASS_NOT_FOUND',
+        `Class ${input.classCode} not offered on train ${input.trainNumber}`
+      );
+    }
+    return calculateFareBreakdown({
+      baseFarePerPax: cls.baseFarePerPax,
+      trainType: template.trainType,
+      classCode: input.classCode,
+      quota: input.quota,
+      passengerCount: input.passengerCount,
+      freeCancellation: Boolean(input.freeCancellation),
+    });
+  }
+
+  async createBooking(cmd: CreateBookingCommand): Promise<BookingRecord> {
+    const { request, sessionId, idempotencyKey } = cmd;
+    const payloadHash = hashCreateRequest(cmd);
+
+    if (idempotencyKey) {
+      const idemComposite = `${sessionId}:${idempotencyKey}`;
+      const existingEntry = this.store.idempotencyIndex.get(idemComposite);
+      if (existingEntry) {
+        if (existingEntry.payloadHash !== payloadHash) {
+          throw new ConflictError(
+            'IDEMPOTENCY_CONFLICT',
+            'Idempotency-Key already used with a different booking payload'
+          );
+        }
+        const existing = this.store.bookings.get(existingEntry.pnr);
+        if (existing) return existing;
+      }
+    }
+
+    const template = SEED_TRAINS.find((t) => t.trainNumber === request.trainNumber);
+    if (!template) {
+      throw new NotFoundError('TRAIN_NOT_FOUND', `Train ${request.trainNumber} not found`);
+    }
+    const seg = this.resolveSegment(template, request.from, request.to);
+    if (!seg) {
+      throw new NotFoundError(
+        'ROUTE_NOT_FOUND',
+        `Train ${request.trainNumber} does not serve ${request.from} -> ${request.to}`
+      );
+    }
+    const boardingCode = request.boardingStationCode ?? request.from;
+    const boardingIdx = seg.stops.findIndex((s) => s.stationCode === boardingCode);
+    if (boardingIdx === -1 || boardingIdx >= seg.stops.length - 1) {
+      throw new ValidationError(
+        `Boarding station ${boardingCode} is not valid between ${request.from} and ${request.to} on train ${request.trainNumber}`
+      );
+    }
+
+    const classProfile = template.classes.find((c) => c.classCode === request.classCode);
+    if (!classProfile) {
+      throw new NotFoundError(
+        'CLASS_NOT_FOUND',
+        `Class ${request.classCode} is not available on train ${request.trainNumber}`
+      );
+    }
+
+    const fromStation = STATION_BY_CODE.get(request.from);
+    const toStation = STATION_BY_CODE.get(request.to);
+    if (!fromStation || !toStation) {
+      throw new NotFoundError('STATION_NOT_FOUND', 'Origin or destination station unknown');
+    }
+
+    const invKey = inventoryKey(
+      template.trainNumber,
+      request.journeyDate,
+      request.classCode,
+      request.quota
+    );
+    const existingOverride = this.store.inventoryOverrides.get(invKey);
+    const currentAvailable = existingOverride
+      ? existingOverride.availableCount
+      : request.quota === 'TQ' || request.quota === 'PT'
+        ? classProfile.status === 'AVL'
+          ? Math.max(2, Math.floor(classProfile.availableCount * 0.35))
+          : 0
+        : classProfile.availableCount;
+    const currentWaitlist = existingOverride
+      ? existingOverride.waitlistCount
+      : classProfile.waitlistPosition;
+    const currentRac = existingOverride
+      ? existingOverride.racCount
+      : classProfile.racPosition;
+
+    const currentAvail = this.buildClassAvailability(
+      template,
+      classProfile,
+      seg.distanceRatio,
+      request.journeyDate,
+      request.quota,
+      request.passengers.length,
+      seg.fromIdx > 0
+    );
+
+    if (currentAvail.status === 'REGRET' || currentAvail.status === 'CANCELLED') {
+      throw new ConflictError('SOLD_OUT', 'Selected class is no longer accepting bookings');
+    }
+
+    const scaledBase = Math.max(95, Math.round(classProfile.baseFarePerPax * seg.distanceRatio));
+    const fareBreakdown = calculateFareBreakdown({
+      baseFarePerPax: scaledBase,
+      trainType: template.trainType,
+      classCode: request.classCode,
+      quota: request.quota,
+      passengerCount: request.passengers.length,
+      freeCancellation: request.freeCancellation,
+    });
+
+    if (
+      request.quotedTotalFareInr !== undefined &&
+      request.quotedTotalFareInr !== fareBreakdown.totalFareInr
+    ) {
+      throw new ConflictError(
+        'FARE_CHANGED',
+        `Server-verified fare is ₹${fareBreakdown.totalFareInr}, differing from quoted ₹${request.quotedTotalFareInr}`
+      );
+    }
+
+    const allocation = allocatePassengers({
+      inputs: request.passengers,
+      classCode: request.classCode,
+      availableCount: currentAvailable,
+      currentWaitlist,
+      currentRac,
+      poolStatus: currentAvail.status,
+    });
+
+    const addedRac = allocation.passengers.filter((p) => p.bookingStatus.startsWith('RAC')).length;
+    this.store.inventoryOverrides.set(invKey, {
+      availableCount: Math.max(0, currentAvailable - allocation.usedConfirmed),
+      waitlistCount: currentWaitlist + allocation.addedWaitlist,
+      racCount: currentRac + addedRac,
+    });
+
+    if (this.store.bookings.size >= MAX_SANDBOX_BOOKINGS) {
+      const oldestPnr = this.store.bookings.keys().next().value;
+      if (oldestPnr) {
+        this.store.bookings.delete(oldestPnr);
+        this.store.pnrs.delete(oldestPnr);
+      }
+    }
+
+    const pnr = generatePnr(new Set(this.store.pnrs.keys()));
+    const nowIso = this.now().toISOString();
+
+    const booking: BookingRecord = {
+      bookingId: randomUUID(),
+      pnr,
+      sessionId,
+      ...(idempotencyKey ? { idempotencyKey } : {}),
+      contactEmail: request.contactEmail,
+      contactPhone: request.contactPhone,
+      ...(request.irctcUserId ? { irctcUserId: request.irctcUserId } : {}),
+      freeCancellation: request.freeCancellation,
+      trainNumber: template.trainNumber,
+      trainName: template.trainName,
+      journeyDate: request.journeyDate,
+      from: fromStation.code,
+      fromName: fromStation.name,
+      boardingStationCode: boardingCode,
+      to: toStation.code,
+      toName: toStation.name,
+      departureTime: seg.originStop.departureTime,
+      arrivalTime: seg.destStop.arrivalTime,
+      classCode: request.classCode,
+      quota: request.quota,
+      passengers: allocation.passengers,
+      fareBreakdown,
+      bookingStatus: allocation.overallStatus,
+      paymentStatus: 'SANDBOX_PAID',
+      createdAtIso: nowIso,
+    };
+
+    const pnrRecord: PnrRecord = {
+      pnr,
+      trainNumber: template.trainNumber,
+      trainName: template.trainName,
+      journeyDate: request.journeyDate,
+      fromStationCode: fromStation.code,
+      fromStationName: fromStation.name,
+      toStationCode: toStation.code,
+      toStationName: toStation.name,
+      boardingStationCode: boardingCode,
+      departureTime: seg.originStop.departureTime,
+      arrivalTime: seg.destStop.arrivalTime,
+      classCode: request.classCode,
+      quota: request.quota,
+      chartStatus: 'CHART_NOT_PREPARED',
+      overallStatus: allocation.overallStatus,
+      passengers: allocation.passengers,
+      prediction: calculateConfirmationPrediction({
+        status: allocation.overallStatus === 'CONFIRMED' ? 'AVL' : allocation.overallStatus === 'RAC' ? 'RAC' : 'GNWL',
+        position: allocation.overallStatus === 'CONFIRMED' ? 1 : currentWaitlist + 1,
+        classCode: request.classCode,
+        daysToDeparture: diffDaysUtc(request.journeyDate, this.now()),
+      }),
+      bookedAtIso: nowIso,
+      lastSyncedIso: nowIso,
+      source: 'SANDBOX_USER',
+    };
+
+    this.store.bookings.set(pnr, booking);
+    this.store.pnrs.set(pnr, pnrRecord);
+    if (idempotencyKey) {
+      this.store.idempotencyIndex.set(`${sessionId}:${idempotencyKey}`, {
+        pnr,
+        payloadHash,
+      });
+    }
+
+    return booking;
+  }
+
+  async listBookings(
+    sessionId: string,
+    filters: BookingListQuery = {}
+  ): Promise<BookingRecord[]> {
+    const all = Array.from(this.store.bookings.values())
+      .filter((b) => b.sessionId === sessionId)
+      .filter((b) => !filters.status || b.bookingStatus === filters.status)
+      .sort((a, b) => b.createdAtIso.localeCompare(a.createdAtIso));
+
+    const offset = filters.offset ?? 0;
+    const limit = filters.limit ?? 20;
+    return all.slice(offset, offset + limit);
+  }
+
+  async cancelBooking(pnr: string, sessionId: string): Promise<CancellationResult> {
+    const booking = this.store.bookings.get(pnr);
+    if (!booking) {
+      if (this.store.pnrs.has(pnr)) {
+        throw new ForbiddenError('SEED_PNR_LOCKED', 'Demo seed PNRs cannot be cancelled');
+      }
+      throw new NotFoundError('BOOKING_NOT_FOUND', `Booking for PNR ${pnr} not found`);
+    }
+
+    if (booking.sessionId !== sessionId) {
+      throw new ForbiddenError('FORBIDDEN', 'You cannot cancel a booking owned by another session');
+    }
+
+    if (booking.bookingStatus === 'CANCELLED') {
+      throw new ConflictError('ALREADY_CANCELLED', `PNR ${pnr} is already cancelled`);
+    }
+
+    const refund = calculateCancellationRefund({
+      totalFareInr: booking.fareBreakdown.totalFareInr,
+      convenienceFeeTotal: booking.fareBreakdown.convenienceFeeTotal,
+      cancellationShieldTotal: booking.fareBreakdown.cancellationShieldTotal,
+      classCode: booking.classCode,
+      passengerCount: booking.passengers.length,
+      bookingStatus: booking.bookingStatus,
+      freeCancellation: booking.freeCancellation,
+    });
+
+    const cancelledAtIso = this.now().toISOString();
+    const cancelledPassengers = booking.passengers.map((p) => ({
+      ...p,
+      currentStatus: 'CAN',
+    }));
+
+    this.store.bookings.set(pnr, {
+      ...booking,
+      passengers: cancelledPassengers,
+      bookingStatus: 'CANCELLED',
+      paymentStatus: 'REFUNDED',
+      cancellationFeeInr: refund.cancellationFeeInr,
+      refundAmountInr: refund.refundAmountInr,
+      cancelledAtIso,
+    });
+
+    const pnrRecord = this.store.pnrs.get(pnr);
+    if (pnrRecord) {
+      this.store.pnrs.set(pnr, {
+        ...pnrRecord,
+        overallStatus: 'CANCELLED',
+        passengers: cancelledPassengers,
+        lastSyncedIso: cancelledAtIso,
+      });
+    }
+
+    const confirmedReleased = booking.passengers.filter((p) =>
+      p.bookingStatus.startsWith('CNF')
+    ).length;
+    if (confirmedReleased > 0) {
+      const invKey = inventoryKey(
+        booking.trainNumber,
+        booking.journeyDate,
+        booking.classCode,
+        booking.quota
+      );
+      const existingInv = this.store.inventoryOverrides.get(invKey);
+      if (existingInv) {
+        this.store.inventoryOverrides.set(invKey, {
+          availableCount: existingInv.availableCount + confirmedReleased,
+          waitlistCount: existingInv.waitlistCount,
+          racCount: existingInv.racCount,
+        });
+      }
+    }
+
+    return {
+      pnr,
+      bookingStatus: 'CANCELLED',
+      cancellationFeeInr: refund.cancellationFeeInr,
+      refundAmountInr: refund.refundAmountInr,
+      cancelledAtIso,
+    };
+  }
+
+  async exploreTravel(query: ExploreQuery): Promise<{
+    flights: FlightOption[];
+    hotels: HotelOption[];
+  }> {
+    const cityClean = query.city?.trim().toLowerCase();
+
+    const matchesFlight = (f: FlightOption) => {
+      if (query.stationCode && f.nearRailHubCode !== query.stationCode) return false;
+      if (
+        cityClean &&
+        !f.originCity.toLowerCase().includes(cityClean) &&
+        !f.destinationCity.toLowerCase().includes(cityClean)
+      ) {
+        return false;
+      }
+      if (query.maxPriceInr && f.fareInr > query.maxPriceInr) return false;
+      return true;
+    };
+
+    const matchesHotel = (h: HotelOption) => {
+      if (query.stationCode && h.nearestStationCode !== query.stationCode) return false;
+      if (cityClean && !h.city.toLowerCase().includes(cityClean)) return false;
+      if (query.maxPriceInr && h.pricePerNightInr > query.maxPriceInr) return false;
+      return true;
+    };
+
+    const flights =
+      query.kind === 'hotels'
+        ? []
+        : SEED_FLIGHTS.filter(matchesFlight).sort((a, b) => a.fareInr - b.fareInr);
+
+    const hotels =
+      query.kind === 'flights'
+        ? []
+        : SEED_HOTELS.filter(matchesHotel).sort((a, b) => {
+            if (query.sortBy === 'rating') return b.guestRating - a.guestRating;
+            if (query.sortBy === 'distance') return a.distanceToStationKm - b.distanceToStationKm;
+            return a.pricePerNightInr - b.pricePerNightInr;
+          });
+
+    return { flights, hotels };
+  }
+}
