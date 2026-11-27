@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { SandboxRailProvider } from '@/lib/providers/sandbox/SandboxRailProvider';
 import { createSandboxStore } from '@/lib/providers/sandbox/sandbox-store';
+import { SEED_STATIONS } from '@/lib/providers/sandbox/seed-stations';
+import { StationSchema } from '@/lib/schemas';
 
 describe('SandboxRailProvider booking & PNR lifecycle', () => {
   it('matches stations by code, city, and alias', async () => {
@@ -166,5 +168,57 @@ describe('SandboxRailProvider booking & PNR lifecycle', () => {
       quota: 'GN',
     });
     expect(cphToR.trains.length).toBeGreaterThan(0);
+  });
+
+  it('indexes 8500+ All-India stations cleanly and supports search & booking between any two Indian stations', async () => {
+    expect(SEED_STATIONS.length).toBeGreaterThan(8500);
+    for (const station of SEED_STATIONS) {
+      const parsed = StationSchema.safeParse(station);
+      if (!parsed.success) {
+        throw new Error(`Invalid station ${station.code}: ${parsed.error.message}`);
+      }
+    }
+    const provider = new SandboxRailProvider(createSandboxStore(), () => new Date('2026-11-27T06:00:00Z'));
+    for (const targetCode of ['CPH', 'R', 'AKT', 'GHY', 'SVDK', 'MAO', 'TVC', 'CAPE', 'NDLS', 'MMCT']) {
+      const hit = await provider.searchStations(targetCode);
+      expect(hit[0]?.code).toBe(targetCode);
+    }
+
+    const delhiHits = await provider.searchStations('delhi');
+    expect(['NDLS', 'NZM', 'DLI']).toContain(delhiHits[0]?.code);
+
+    const raipurHits = await provider.searchStations('raipur');
+    expect(raipurHits[0]?.code).toBe('R');
+
+    const aktToMao = await provider.searchTrains({
+      from: 'AKT',
+      to: 'MAO',
+      date: '2026-12-06',
+      quota: 'GN',
+    });
+    expect(aktToMao.trains.length).toBe(2);
+    expect(aktToMao.alternateRoutes.some((alt) => alt.kind === 'CLASS_SWITCH')).toBe(true);
+
+    const chosenTrain = aktToMao.trains[0]!;
+    const avlClass = chosenTrain.classes.find((c) => c.status === 'AVL')!;
+    const booking = await provider.createBooking({
+      sessionId: 'pan-india-session',
+      request: {
+        trainNumber: chosenTrain.trainNumber,
+        from: 'AKT',
+        to: 'MAO',
+        journeyDate: '2026-12-06',
+        classCode: avlClass.classCode,
+        quota: 'GN',
+        passengers: [{ name: 'Gourav Chatterjee', age: 29, gender: 'M', berthPreference: 'LB' }],
+        contactEmail: 'gourav@example.com',
+        contactPhone: '9876543210',
+        freeCancellation: false,
+      },
+    });
+    expect(booking.pnr).toMatch(/^\d{10}$/);
+    expect(booking.from).toBe('AKT');
+    expect(booking.to).toBe('MAO');
+    expect(booking.bookingStatus).toBe('CONFIRMED');
   });
 });

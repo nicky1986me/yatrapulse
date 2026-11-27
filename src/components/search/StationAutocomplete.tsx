@@ -133,7 +133,7 @@ export function StationAutocomplete({
             setQuery(e.target.value);
           }}
           onKeyDown={handleKeyDown}
-          placeholder="Search city or code..."
+          placeholder="Search any Indian city or station code..."
           className="w-full min-w-0 bg-transparent text-sm font-semibold text-[#0F172A] placeholder:text-[#94A3B8] focus:outline-none"
         />
       </div>

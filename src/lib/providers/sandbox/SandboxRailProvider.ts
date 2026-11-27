@@ -41,8 +41,18 @@ import {
   NotFoundError,
   ValidationError,
 } from '@/lib/http/errors';
-import { SEED_STATIONS, STATION_BY_CODE } from './seed-stations';
+import {
+  MAJOR_HUB_STATIONS,
+  SEED_STATIONS,
+  STATION_BY_CODE,
+  STATION_COORDS,
+  STATION_SEARCH_INDEX,
+} from './seed-stations';
 import { SEED_TRAINS, type SeedClassProfile, type SeedTrainTemplate } from './seed-trains';
+import {
+  buildPanIndiaCorridorTrains,
+  resolvePanIndiaCorridorTrain,
+} from './pan-india-corridor';
 import { SEED_FLIGHTS, SEED_HOTELS } from './seed-explore';
 import {
   inventoryKey,
@@ -74,6 +84,7 @@ function hashCreateRequest(cmd: CreateBookingCommand): string {
 }
 
 const REMOTE_LOCATION_TRAINS = new Set(['12952', '12954', '12302', '22436', '12810']);
+const CURATED_TRAIN_NUMBERS = new Set(SEED_TRAINS.map((t) => t.trainNumber));
 
 export class SandboxRailProvider implements TravelProviderAdapter {
   private readonly store: SandboxStore;
@@ -97,26 +108,43 @@ export class SandboxRailProvider implements TravelProviderAdapter {
   async searchStations(query: string, limit = 10): Promise<Station[]> {
     const clean = query.trim().toLowerCase();
     if (!clean) {
-      return SEED_STATIONS.filter((s) => s.isMajorHub).slice(0, limit);
+      return MAJOR_HUB_STATIONS.slice(0, limit);
     }
 
-    return SEED_STATIONS.map((station) => {
-      const codeLower = station.code.toLowerCase();
-      const nameLower = station.name.toLowerCase();
-      const cityLower = station.city.toLowerCase();
-      const aliasMatch = station.aliases.some((a) => a.toLowerCase().includes(clean));
-
+    const matches: Array<{ station: Station; score: number }> = [];
+    for (const entry of STATION_SEARCH_INDEX) {
       let score = 0;
-      if (codeLower === clean) score = 100;
-      else if (codeLower.startsWith(clean)) score = 90;
-      else if (cityLower.startsWith(clean)) score = 80;
-      else if (nameLower.includes(clean)) score = 60;
-      else if (aliasMatch) score = 50;
+      if (entry.codeLower === clean) score = 200;
+      else if (
+        entry.cityLower === clean ||
+        entry.nameLower === clean ||
+        entry.aliasesLower.includes(clean)
+      ) {
+        score = 160;
+      } else if (entry.codeLower.startsWith(clean)) score = 140;
+      else if (entry.cityLower.startsWith(clean) || entry.nameLower.startsWith(clean)) score = 120;
+      else if (entry.words.some((w) => w.startsWith(clean))) score = 100;
+      else if (
+        entry.nameLower.includes(clean) ||
+        entry.aliasesLower.some((a) => a.includes(clean)) ||
+        (clean.length >= 3 && entry.stateLower.includes(clean))
+      ) {
+        score = 60;
+      }
 
-      return { station, score };
-    })
-      .filter((entry) => entry.score > 0)
-      .sort((a, b) => b.score - a.score || Number(b.station.isMajorHub) - Number(a.station.isMajorHub))
+      if (score > 0) {
+        if (entry.station.isMajorHub) score += 25;
+        matches.push({ station: entry.station, score });
+      }
+    }
+
+    return matches
+      .sort(
+        (a, b) =>
+          b.score - a.score ||
+          a.station.name.length - b.station.name.length ||
+          a.station.code.localeCompare(b.station.code)
+      )
       .slice(0, limit)
       .map((entry) => entry.station);
   }
@@ -241,7 +269,8 @@ export class SandboxRailProvider implements TravelProviderAdapter {
     };
   }
 
-  private findDirectTrains(
+  private buildDirectTrainsFromTemplates(
+    templates: readonly SeedTrainTemplate[],
     fromCode: string,
     toCode: string,
     journeyDate: string,
@@ -253,7 +282,7 @@ export class SandboxRailProvider implements TravelProviderAdapter {
     if (!origin || !destination) return [];
 
     const results: TrainService[] = [];
-    for (const template of SEED_TRAINS) {
+    for (const template of templates) {
       const seg = this.resolveSegment(template, fromCode, toCode);
       if (!seg) continue;
 
@@ -293,6 +322,23 @@ export class SandboxRailProvider implements TravelProviderAdapter {
     }
 
     return results.sort((a, b) => a.departureTime.localeCompare(b.departureTime));
+  }
+
+  private findDirectTrains(
+    fromCode: string,
+    toCode: string,
+    journeyDate: string,
+    quota: QuotaCode,
+    classCode?: ClassCode
+  ): TrainService[] {
+    return this.buildDirectTrainsFromTemplates(
+      SEED_TRAINS,
+      fromCode,
+      toCode,
+      journeyDate,
+      quota,
+      classCode
+    );
   }
 
   private collectBoardingExtensions(
@@ -489,7 +535,8 @@ export class SandboxRailProvider implements TravelProviderAdapter {
       fullCatalogDirect
     );
 
-    const alternateRoutes = recommendAlternateRoutes({
+    let finalTrains = trains;
+    let alternateRoutes = recommendAlternateRoutes({
       from: from.code,
       to: to.code,
       preferredClass: query.classCode,
@@ -500,9 +547,45 @@ export class SandboxRailProvider implements TravelProviderAdapter {
       boardingExtensions,
     });
 
+    if (fullCatalogDirect.length === 0 && alternateRoutes.length === 0) {
+      const corridorTemplates = buildPanIndiaCorridorTrains(
+        from,
+        to,
+        STATION_COORDS,
+        CURATED_TRAIN_NUMBERS
+      );
+      const corridorCatalog = this.buildDirectTrainsFromTemplates(
+        corridorTemplates,
+        from.code,
+        to.code,
+        query.date,
+        query.quota
+      );
+      finalTrains = query.classCode
+        ? this.buildDirectTrainsFromTemplates(
+            corridorTemplates,
+            from.code,
+            to.code,
+            query.date,
+            query.quota,
+            query.classCode
+          )
+        : corridorCatalog;
+      alternateRoutes = recommendAlternateRoutes({
+        from: from.code,
+        to: to.code,
+        preferredClass: query.classCode,
+        directTrains: corridorCatalog,
+        firstLegs: [],
+        secondLegs: [],
+        nearbyTrains: [],
+        boardingExtensions: [],
+      });
+    }
+
     return {
       route: { from, to, journeyDate: query.date },
-      trains,
+      trains: finalTrains,
       alternateRoutes,
     };
   }
@@ -638,7 +721,21 @@ export class SandboxRailProvider implements TravelProviderAdapter {
       }
     }
 
-    const template = SEED_TRAINS.find((t) => t.trainNumber === request.trainNumber);
+    const fromStation = STATION_BY_CODE.get(request.from);
+    const toStation = STATION_BY_CODE.get(request.to);
+    if (!fromStation || !toStation) {
+      throw new NotFoundError('STATION_NOT_FOUND', 'Origin or destination station unknown');
+    }
+
+    const template =
+      SEED_TRAINS.find((t) => t.trainNumber === request.trainNumber) ??
+      resolvePanIndiaCorridorTrain(
+        request.trainNumber,
+        fromStation,
+        toStation,
+        STATION_COORDS,
+        CURATED_TRAIN_NUMBERS
+      );
     if (!template) {
       throw new NotFoundError('TRAIN_NOT_FOUND', `Train ${request.trainNumber} not found`);
     }
@@ -663,12 +760,6 @@ export class SandboxRailProvider implements TravelProviderAdapter {
         'CLASS_NOT_FOUND',
         `Class ${request.classCode} is not available on train ${request.trainNumber}`
       );
-    }
-
-    const fromStation = STATION_BY_CODE.get(request.from);
-    const toStation = STATION_BY_CODE.get(request.to);
-    if (!fromStation || !toStation) {
-      throw new NotFoundError('STATION_NOT_FOUND', 'Origin or destination station unknown');
     }
 
     const invKey = inventoryKey(

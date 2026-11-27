@@ -1,6 +1,9 @@
 import type { Station } from '@/lib/schemas';
+import rawAllIndiaStations from './all-india-stations.json';
 
-export const SEED_STATIONS: readonly Station[] = [
+type CompactStationTuple = readonly [string, string, string, string, string, number?, number?];
+
+const CURATED_STATIONS: readonly Station[] = [
   {
     code: 'NDLS',
     name: 'New Delhi',
@@ -336,8 +339,274 @@ export const SEED_STATIONS: readonly Station[] = [
     isMajorHub: false,
     aliases: ['puri', 'jagannath'],
   },
+  {
+    code: 'DLI',
+    name: 'Old Delhi Junction',
+    city: 'Delhi',
+    state: 'Delhi',
+    zone: 'NR',
+    isMajorHub: true,
+    aliases: ['old delhi', 'delhi', 'chandni chowk'],
+    nearbyGroup: 'DELHI_NCR',
+  },
+  {
+    code: 'LTT',
+    name: 'Lokmanya Tilak Terminus',
+    city: 'Mumbai',
+    state: 'Maharashtra',
+    zone: 'CR',
+    isMajorHub: true,
+    aliases: ['mumbai', 'kurla', 'bombay'],
+    nearbyGroup: 'MUMBAI_MMR',
+  },
+  {
+    code: 'GHY',
+    name: 'Guwahati',
+    city: 'Guwahati',
+    state: 'Assam',
+    zone: 'NFR',
+    isMajorHub: true,
+    aliases: ['guwahati', 'assam', 'kamakhya'],
+  },
+  {
+    code: 'SVDK',
+    name: 'Shri Mata Vaishno Devi Katra',
+    city: 'Katra',
+    state: 'Jammu & Kashmir',
+    zone: 'NR',
+    isMajorHub: true,
+    aliases: ['katra', 'vaishno devi', 'jammu'],
+  },
+  {
+    code: 'TVC',
+    name: 'Thiruvananthapuram Central',
+    city: 'Thiruvananthapuram',
+    state: 'Kerala',
+    zone: 'SR',
+    isMajorHub: true,
+    aliases: ['trivandrum', 'thiruvananthapuram', 'kerala'],
+  },
+  {
+    code: 'ERS',
+    name: 'Ernakulam Junction',
+    city: 'Kochi',
+    state: 'Kerala',
+    zone: 'SR',
+    isMajorHub: true,
+    aliases: ['kochi', 'cochin', 'ernakulam'],
+  },
+  {
+    code: 'BZA',
+    name: 'Vijayawada Junction',
+    city: 'Vijayawada',
+    state: 'Andhra Pradesh',
+    zone: 'SCR',
+    isMajorHub: true,
+    aliases: ['vijayawada'],
+  },
+  {
+    code: 'VSKP',
+    name: 'Visakhapatnam Junction',
+    city: 'Visakhapatnam',
+    state: 'Andhra Pradesh',
+    zone: 'ECoR',
+    isMajorHub: true,
+    aliases: ['vizag', 'visakhapatnam'],
+  },
+  {
+    code: 'GKP',
+    name: 'Gorakhpur Junction',
+    city: 'Gorakhpur',
+    state: 'Uttar Pradesh',
+    zone: 'NER',
+    isMajorHub: true,
+    aliases: ['gorakhpur'],
+  },
+  {
+    code: 'KGP',
+    name: 'Kharagpur Junction',
+    city: 'Kharagpur',
+    state: 'West Bengal',
+    zone: 'SER',
+    isMajorHub: true,
+    aliases: ['kharagpur'],
+  },
+  {
+    code: 'ST',
+    name: 'Surat',
+    city: 'Surat',
+    state: 'Gujarat',
+    zone: 'WR',
+    isMajorHub: true,
+    aliases: ['surat'],
+  },
+  {
+    code: 'ASR',
+    name: 'Amritsar Junction',
+    city: 'Amritsar',
+    state: 'Punjab',
+    zone: 'NR',
+    isMajorHub: true,
+    aliases: ['amritsar'],
+  },
+  {
+    code: 'CDG',
+    name: 'Chandigarh',
+    city: 'Chandigarh',
+    state: 'Chandigarh',
+    zone: 'NR',
+    isMajorHub: true,
+    aliases: ['chandigarh'],
+  },
+  {
+    code: 'DDN',
+    name: 'Dehradun',
+    city: 'Dehradun',
+    state: 'Uttarakhand',
+    zone: 'NR',
+    isMajorHub: true,
+    aliases: ['dehradun'],
+  },
+  {
+    code: 'RNC',
+    name: 'Ranchi Junction',
+    city: 'Ranchi',
+    state: 'Jharkhand',
+    zone: 'SER',
+    isMajorHub: true,
+    aliases: ['ranchi'],
+  },
+  {
+    code: 'INDB',
+    name: 'Indore Junction',
+    city: 'Indore',
+    state: 'Madhya Pradesh',
+    zone: 'WR',
+    isMajorHub: true,
+    aliases: ['indore'],
+  },
+  {
+    code: 'JBP',
+    name: 'Jabalpur Junction',
+    city: 'Jabalpur',
+    state: 'Madhya Pradesh',
+    zone: 'WCR',
+    isMajorHub: true,
+    aliases: ['jabalpur'],
+  },
+  {
+    code: 'AGC',
+    name: 'Agra Cantt',
+    city: 'Agra',
+    state: 'Uttar Pradesh',
+    zone: 'NCR',
+    isMajorHub: true,
+    aliases: ['agra', 'taj'],
+  },
+  {
+    code: 'JU',
+    name: 'Jodhpur Junction',
+    city: 'Jodhpur',
+    state: 'Rajasthan',
+    zone: 'NWR',
+    isMajorHub: true,
+    aliases: ['jodhpur'],
+  },
+  {
+    code: 'UDZ',
+    name: 'Udaipur City',
+    city: 'Udaipur',
+    state: 'Rajasthan',
+    zone: 'NWR',
+    isMajorHub: true,
+    aliases: ['udaipur'],
+  },
+  {
+    code: 'MAO',
+    name: 'Madgaon',
+    city: 'Madgaon',
+    state: 'Goa',
+    zone: 'KR',
+    isMajorHub: true,
+    aliases: ['goa', 'margao', 'madgaon'],
+  },
+  {
+    code: 'CAPE',
+    name: 'Kanyakumari',
+    city: 'Kanyakumari',
+    state: 'Tamil Nadu',
+    zone: 'SR',
+    isMajorHub: true,
+    aliases: ['kanyakumari', 'cape comorin'],
+  },
 ];
+
+const coordMap = new Map<string, readonly [number, number]>();
+const allStations: Station[] = [...CURATED_STATIONS];
+const seenCodes = new Set<string>(CURATED_STATIONS.map((s) => s.code));
+
+for (const row of rawAllIndiaStations as unknown as readonly CompactStationTuple[]) {
+  const [code, name, city, state, zone, lat, lng] = row;
+  if (typeof lat === 'number' && typeof lng === 'number') {
+    coordMap.set(code, [lat, lng]);
+  }
+  if (!seenCodes.has(code)) {
+    seenCodes.add(code);
+    allStations.push({
+      code,
+      name,
+      city,
+      state,
+      zone,
+      isMajorHub: false,
+      aliases: [],
+    });
+  }
+}
+
+// Share historical DataMeet coords for renamed modern terminal codes
+const COORD_FALLBACK_ALIASES: ReadonlyArray<readonly [string, string]> = [
+  ['MMCT', 'BCT'],
+  ['CSMT', 'CSTM'],
+  ['VGLJ', 'JHS'],
+];
+for (const [modernCode, legacyCode] of COORD_FALLBACK_ALIASES) {
+  if (!coordMap.has(modernCode)) {
+    const legacyCoords = coordMap.get(legacyCode);
+    if (legacyCoords) coordMap.set(modernCode, legacyCoords);
+  }
+}
+
+export interface StationSearchEntry {
+  readonly station: Station;
+  readonly codeLower: string;
+  readonly nameLower: string;
+  readonly cityLower: string;
+  readonly stateLower: string;
+  readonly aliasesLower: readonly string[];
+  readonly words: readonly string[];
+}
+
+export const SEED_STATIONS: readonly Station[] = allStations;
+
+export const MAJOR_HUB_STATIONS: readonly Station[] = allStations.filter((s) => s.isMajorHub);
 
 export const STATION_BY_CODE = new Map<string, Station>(
   SEED_STATIONS.map((station) => [station.code, station])
 );
+
+export const STATION_COORDS: ReadonlyMap<string, readonly [number, number]> = coordMap;
+
+export const STATION_SEARCH_INDEX: readonly StationSearchEntry[] = SEED_STATIONS.map((station) => {
+  const nameLower = station.name.toLowerCase();
+  const cityLower = station.city.toLowerCase();
+  return {
+    station,
+    codeLower: station.code.toLowerCase(),
+    nameLower,
+    cityLower,
+    stateLower: station.state.toLowerCase(),
+    aliasesLower: station.aliases.map((a) => a.toLowerCase()),
+    words: `${nameLower} ${cityLower}`.split(/[\s\-./()]+/).filter(Boolean),
+  };
+});
