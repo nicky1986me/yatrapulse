@@ -1,3 +1,4 @@
+import Link from 'next/link';
 import type { Metadata } from 'next';
 import { Instrument_Serif, JetBrains_Mono, Plus_Jakarta_Sans } from 'next/font/google';
 import './globals.css';
@@ -54,9 +55,17 @@ export default function RootLayout({
                 (zero scraping, zero unofficial bots).
               </span>
             </div>
-            <p className="font-mono-code text-[11px] text-[#64748B]">
-              Demo PNRs &amp; fares are synthetic for workflow verification.
-            </p>
+            <div className="flex flex-wrap items-center gap-3 font-mono-code text-[11px] text-[#64748B]">
+              <Link href="/trust#about" className="font-semibold text-[#0F172A] hover:text-[#D94E28]">
+                About &amp; Policies
+              </Link>
+              <span>·</span>
+              <Link href="/trust#refunds" className="hover:text-[#0F172A]">
+                Refund Rules
+              </Link>
+              <span>·</span>
+              <span>Demo PNRs &amp; fares are synthetic for workflow verification.</span>
+            </div>
           </div>
         </footer>
       </body>

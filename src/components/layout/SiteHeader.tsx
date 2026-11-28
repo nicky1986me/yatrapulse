@@ -5,8 +5,10 @@ import { usePathname } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import {
   Briefcase,
+  Building2,
   Compass,
   Radar,
+  Radio,
   ShieldCheck,
   TrainFront,
   X,
@@ -16,8 +18,10 @@ import {
 
 const NAV_ITEMS = [
   { href: '/', label: 'Trains', icon: TrainFront },
+  { href: '/running-status', label: 'Spot Train', icon: Radio },
+  { href: '/stations', label: 'Stations', icon: Building2 },
   { href: '/pnr', label: 'PNR Radar', icon: Radar },
-  { href: '/explore', label: 'Flights & Stays', icon: Compass },
+  { href: '/explore', label: 'Explore', icon: Compass },
   { href: '/bookings', label: 'My Trips', icon: Briefcase },
 ];
 
@@ -68,7 +72,7 @@ export function SiteHeader() {
 
           <nav
             aria-label="Primary navigation"
-            className="hidden items-center gap-1 rounded-2xl border border-[#E5DFD2] bg-white p-1 shadow-xs md:flex"
+            className="hidden items-center gap-1 rounded-2xl border border-[#E5DFD2] bg-white p-1 shadow-xs lg:flex"
           >
             {NAV_ITEMS.map((item) => {
               const Icon = item.icon;
@@ -82,7 +86,7 @@ export function SiteHeader() {
                   key={item.href}
                   href={item.href}
                   aria-current={isActive ? 'page' : undefined}
-                  className={`interactive-surface flex min-h-10 items-center gap-2 rounded-xl px-3.5 text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D94E28] ${
+                  className={`interactive-surface flex min-h-10 items-center gap-1.5 rounded-xl px-3 text-xs font-semibold xl:text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D94E28] ${
                     isActive
                       ? 'bg-[#0F172A] text-[#FAF8F4] shadow-xs'
                       : 'text-[#475569] hover:bg-[#F2EDE3] hover:text-[#0F172A]'
@@ -109,7 +113,7 @@ export function SiteHeader() {
 
         <nav
           aria-label="Mobile navigation"
-          className="flex items-center justify-around border-t border-[#E5DFD2] bg-white px-2 py-1.5 md:hidden"
+          className="flex items-center gap-1 overflow-x-auto border-t border-[#E5DFD2] bg-white px-2 py-1.5 lg:hidden"
         >
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
@@ -122,7 +126,7 @@ export function SiteHeader() {
                 key={item.href}
                 href={item.href}
                 aria-current={isActive ? 'page' : undefined}
-                className={`flex min-h-10 flex-1 flex-col items-center justify-center rounded-lg px-2 py-1 text-[11px] font-semibold ${
+                className={`flex min-h-10 shrink-0 flex-1 flex-col items-center justify-center rounded-lg px-2.5 py-1 text-[11px] font-semibold ${
                   isActive ? 'text-[#D94E28]' : 'text-[#526071]'
                 }`}
               >

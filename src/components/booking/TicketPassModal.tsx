@@ -1,17 +1,24 @@
 'use client';
 
 import Link from 'next/link';
-import { Check, Copy, Printer, Radar, X } from 'lucide-react';
+import { Armchair, ArrowRight, Check, Copy, Printer, Radar, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import type { BookingRecord } from '@/lib/schemas';
+import type { AlternateRouteLeg, BookingRecord } from '@/lib/schemas';
 import { PassengerManifestList } from '@/components/ui/PassengerManifestList';
 
 interface TicketPassModalProps {
   booking: BookingRecord;
+  pendingSecondLeg?: AlternateRouteLeg | null;
+  onProceedSecondLeg?: (leg: AlternateRouteLeg) => void;
   onClose: () => void;
 }
 
-export function TicketPassModal({ booking, onClose }: TicketPassModalProps) {
+export function TicketPassModal({
+  booking,
+  pendingSecondLeg,
+  onProceedSecondLeg,
+  onClose,
+}: TicketPassModalProps) {
   const [copied, setCopied] = useState(false);
   const closeBtnRef = useRef<HTMLButtonElement>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -183,8 +190,27 @@ export function TicketPassModal({ booking, onClose }: TicketPassModalProps) {
             </div>
           </div>
 
+          {pendingSecondLeg && onProceedSecondLeg && (
+            <div className="no-print mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#0D9468]/35 bg-[#ECFDF5] p-3.5 text-xs">
+              <div>
+                <div className="font-bold text-[#065F46]">Leg 1 Confirmed! Ready for Connecting Leg 2</div>
+                <div className="text-[#047857]">
+                  #{pendingSecondLeg.trainNumber} {pendingSecondLeg.trainName} · {pendingSecondLeg.from} → {pendingSecondLeg.to} ({pendingSecondLeg.classCode})
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => onProceedSecondLeg(pendingSecondLeg)}
+                className="interactive-surface inline-flex min-h-9 items-center gap-1.5 rounded-xl bg-[#0D9468] px-4 font-bold text-white hover:bg-[#087451]"
+              >
+                <span>Book Leg 2 Now</span>
+                <ArrowRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
+
           <div className="no-print mt-6 flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 onClick={() => window.print()}
@@ -199,8 +225,20 @@ export function TicketPassModal({ booking, onClose }: TicketPassModalProps) {
                 className="interactive-surface inline-flex min-h-10 items-center gap-2 rounded-xl border border-[#E5DFD2] bg-white px-4 text-xs font-semibold text-[#0F172A] hover:bg-[#FAF8F4]"
               >
                 <Radar className="h-3.5 w-3.5 text-[#D94E28]" />
-                Track in PNR Radar
+                PNR Radar
               </Link>
+              {booking.passengers.find((p) => p.coach && p.berthNumber) && (
+                <Link
+                  href={`/trains/${booking.trainNumber}?coach=${encodeURIComponent(
+                    booking.passengers.find((p) => p.coach && p.berthNumber)!.coach!
+                  )}&berth=${booking.passengers.find((p) => p.coach && p.berthNumber)!.berthNumber}`}
+                  onClick={onClose}
+                  className="interactive-surface inline-flex min-h-10 items-center gap-2 rounded-xl border border-[#E5DFD2] bg-white px-4 text-xs font-semibold text-[#0F172A] hover:bg-[#FAF8F4]"
+                >
+                  <Armchair className="h-3.5 w-3.5 text-[#0D9468]" />
+                  Coach Seat Map
+                </Link>
+              )}
             </div>
             <Link
               href="/bookings"

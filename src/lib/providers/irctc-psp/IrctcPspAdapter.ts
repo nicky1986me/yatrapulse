@@ -8,6 +8,12 @@ import type {
   HotelOption,
   PnrRecord,
   Station,
+  StationBoardQuery,
+  StationBoardResult,
+  TrainCoachLayout,
+  TrainLookupItem,
+  TrainRunningStatus,
+  TrainScheduleDetail,
   TrainSearchQuery,
 } from '@/lib/schemas';
 import type {
@@ -58,7 +64,32 @@ export class IrctcPspAdapter implements TravelProviderAdapter {
     throw new ServiceUnavailableError('PARTNER_NOT_WIRED', 'Partner endpoint pending wiring');
   }
 
+  async lookupTrains(_query: string, _limit?: number): Promise<TrainLookupItem[]> {
+    this.assertConfigured();
+    throw new ServiceUnavailableError('PARTNER_NOT_WIRED', 'Partner endpoint pending wiring');
+  }
+
   async searchTrains(_query: TrainSearchQuery): Promise<TrainSearchResult> {
+    this.assertConfigured();
+    throw new ServiceUnavailableError('PARTNER_NOT_WIRED', 'Partner endpoint pending wiring');
+  }
+
+  async getTrainSchedule(_trainNumber: string): Promise<TrainScheduleDetail> {
+    this.assertConfigured();
+    throw new ServiceUnavailableError('PARTNER_NOT_WIRED', 'Partner endpoint pending wiring');
+  }
+
+  async getTrainCoachLayout(_trainNumber: string, _stationCode?: string): Promise<TrainCoachLayout> {
+    this.assertConfigured();
+    throw new ServiceUnavailableError('PARTNER_NOT_WIRED', 'Partner endpoint pending wiring');
+  }
+
+  async getRunningStatus(_trainNumber: string, _startDate: string): Promise<TrainRunningStatus> {
+    this.assertConfigured();
+    throw new ServiceUnavailableError('PARTNER_NOT_WIRED', 'Partner endpoint pending wiring');
+  }
+
+  async getStationBoard(_query: StationBoardQuery): Promise<StationBoardResult> {
     this.assertConfigured();
     throw new ServiceUnavailableError('PARTNER_NOT_WIRED', 'Partner endpoint pending wiring');
   }

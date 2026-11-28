@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { AlertCircle, Radar, Search, Sparkles, XCircle } from 'lucide-react';
@@ -275,6 +276,22 @@ function PnrRadarInner() {
             )}
 
             <div className="flex flex-wrap justify-end gap-3">
+              {record.passengers.find((p) => p.coach && p.berthNumber) && (
+                <Link
+                  href={`/trains/${record.trainNumber}?coach=${encodeURIComponent(
+                    record.passengers.find((p) => p.coach && p.berthNumber)!.coach!
+                  )}&berth=${record.passengers.find((p) => p.coach && p.berthNumber)!.berthNumber}`}
+                  className="interactive-surface inline-flex min-h-10 items-center gap-2 rounded-xl border border-[#E5DFD2] bg-[#FAF8F4] px-4 text-xs font-bold text-[#0F172A] hover:border-[#D94E28]"
+                >
+                  View Seat in Coach Map ({record.passengers.find((p) => p.coach && p.berthNumber)!.coach})
+                </Link>
+              )}
+              <Link
+                href={`/running-status?train=${record.trainNumber}`}
+                className="interactive-surface inline-flex min-h-10 items-center gap-2 rounded-xl border border-[#E5DFD2] bg-[#FAF8F4] px-4 text-xs font-bold text-[#0F172A] hover:border-[#0D9468]"
+              >
+                Spot Train #{record.trainNumber}
+              </Link>
               {record.chartStatus === 'CHART_NOT_PREPARED' &&
                 record.overallStatus !== 'CANCELLED' &&
                 record.overallStatus !== 'CONFIRMED' && (

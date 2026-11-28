@@ -1,10 +1,13 @@
 'use client';
 
+import Link from 'next/link';
 import { useId, useState } from 'react';
 import {
+  Armchair,
   ChevronDown,
   ChevronUp,
   Clock,
+  Radio,
   Sparkles,
   Utensils,
 } from 'lucide-react';
@@ -116,16 +119,32 @@ export function TrainResultCard({ train, onSelectClass }: TrainResultCardProps) 
             <div className="h-[2px] flex-1 bg-gradient-to-r from-[#0F172A] via-[#D94E28] to-[#0D9468]" />
             <span className="h-2 w-2 rounded-full bg-[#0D9468]" />
           </div>
-          <button
-            type="button"
-            aria-expanded={showRoute}
-            aria-controls={routePanelId}
-            onClick={() => setShowRoute((v) => !v)}
-            className="inline-flex min-h-9 items-center gap-1 rounded-full border border-[#E5DFD2] bg-white px-3 text-[11px] font-semibold text-[#0F172A] hover:border-[#D94E28]"
-          >
-            <span>{Math.max(0, train.stops.length - 2)} intermediate halts</span>
-            {showRoute ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
-          </button>
+          <div className="flex flex-wrap items-center justify-center gap-1.5">
+            <button
+              type="button"
+              aria-expanded={showRoute}
+              aria-controls={routePanelId}
+              onClick={() => setShowRoute((v) => !v)}
+              className="inline-flex min-h-9 items-center gap-1 rounded-full border border-[#E5DFD2] bg-white px-3 text-[11px] font-semibold text-[#0F172A] hover:border-[#D94E28]"
+            >
+              <span>{Math.max(0, train.stops.length - 2)} intermediate halts</span>
+              {showRoute ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+            </button>
+            <Link
+              href={`/trains/${train.trainNumber}`}
+              className="inline-flex min-h-9 items-center gap-1 rounded-full border border-[#E5DFD2] bg-white px-2.5 text-[11px] font-semibold text-[#0F172A] hover:border-[#D94E28]"
+            >
+              <Armchair className="h-3 w-3 text-[#D94E28]" />
+              <span>Coach Map</span>
+            </Link>
+            <Link
+              href={`/running-status?train=${train.trainNumber}`}
+              className="inline-flex min-h-9 items-center gap-1 rounded-full border border-[#E5DFD2] bg-white px-2.5 text-[11px] font-semibold text-[#0F172A] hover:border-[#0D9468]"
+            >
+              <Radio className="h-3 w-3 text-[#0D9468]" />
+              <span>Spot</span>
+            </Link>
+          </div>
         </div>
 
         <div className="sm:col-span-4 sm:text-right">
@@ -154,13 +173,14 @@ export function TrainResultCard({ train, onSelectClass }: TrainResultCardProps) 
           className="mt-3 rounded-2xl border border-[#E5DFD2] bg-[#FAF8F4]/70 p-4"
         >
           <div className="font-mono-code mb-2.5 text-[11px] font-semibold uppercase tracking-wider text-[#64748B]">
-            Route &amp; Station Halts
+            Route &amp; Station Halts (Click station for Live Board)
           </div>
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
             {train.stops.map((stop, idx) => (
-              <div
+              <Link
                 key={`${stop.stationCode}-${idx}`}
-                className="flex items-start justify-between rounded-xl border border-[#E5DFD2] bg-white p-2.5 text-xs"
+                href={`/stations/${stop.stationCode}`}
+                className="flex items-start justify-between rounded-xl border border-[#E5DFD2] bg-white p-2.5 text-xs transition-colors hover:border-[#D94E28]"
               >
                 <div>
                   <span className="font-mono-code font-bold text-[#D94E28]">
@@ -177,7 +197,7 @@ export function TrainResultCard({ train, onSelectClass }: TrainResultCardProps) 
                     <div className="text-[#64748B]">{stop.haltMinutes}m halt</div>
                   )}
                 </div>
-              </div>
+              </Link>
             ))}
           </div>
         </div>

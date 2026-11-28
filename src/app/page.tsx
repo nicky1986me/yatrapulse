@@ -169,20 +169,31 @@ export default function HomePage() {
     train: TrainService;
     cls: ClassAvailability;
     boardingStationCode?: string;
+    pendingSecondLeg?: AlternateRouteSuggestion['legs'][number] | null;
+    legDate?: string;
   } | null>(null);
-  const [issuedTicket, setIssuedTicket] = useState<BookingRecord | null>(null);
+  const [issuedTicket, setIssuedTicket] = useState<{
+    booking: BookingRecord;
+    pendingSecondLeg?: AlternateRouteSuggestion['legs'][number] | null;
+    legDate?: string;
+  } | null>(null);
 
-  const handleBookAlternative = useCallback(
-    async (alt: AlternateRouteSuggestion) => {
-      const leg = alt.legs[0];
-      if (!leg) return;
+  const openAlternateLegCheckout = useCallback(
+    async (
+      leg: AlternateRouteSuggestion['legs'][number],
+      boardingStationCode?: string,
+      pendingSecondLeg?: AlternateRouteSuggestion['legs'][number] | null,
+      targetDate?: string
+    ) => {
+      const bookingDate = targetDate || journeyDate;
       try {
         const params = new URLSearchParams({
           from: leg.from,
           to: leg.to,
-          date: journeyDate,
+          date: bookingDate,
           quota,
           classCode: leg.classCode,
+          includeNonRunning: 'true',
         });
         const res = await fetch(`/api/trains/search?${params.toString()}`);
         if (!res.ok) return;
@@ -197,7 +208,9 @@ export default function HomePage() {
           setCheckoutTarget({
             train: matchedTrain,
             cls: matchedClass,
-            boardingStationCode: alt.boardingStationCode,
+            boardingStationCode,
+            pendingSecondLeg: pendingSecondLeg ?? null,
+            legDate: bookingDate,
           });
         }
       } catch {
@@ -205,6 +218,16 @@ export default function HomePage() {
       }
     },
     [journeyDate, quota]
+  );
+
+  const handleBookAlternative = useCallback(
+    async (alt: AlternateRouteSuggestion) => {
+      const leg1 = alt.legs[0];
+      if (!leg1) return;
+      const leg2 = alt.legs[1] ?? null;
+      await openAlternateLegCheckout(leg1, alt.boardingStationCode, leg2, journeyDate);
+    },
+    [journeyDate, openAlternateLegCheckout]
   );
 
   const searchControllerRef = useRef<AbortController | null>(null);
@@ -215,7 +238,8 @@ export default function HomePage() {
       toCode: string,
       date: string,
       clsCode: ClassCode | '',
-      quotaCode: QuotaCode
+      quotaCode: QuotaCode,
+      includeNonRunning = false
     ) => {
       searchControllerRef.current?.abort();
       const controller = new AbortController();
@@ -231,6 +255,7 @@ export default function HomePage() {
           quota: quotaCode,
         });
         if (clsCode) params.set('classCode', clsCode);
+        if (includeNonRunning) params.set('includeNonRunning', 'true');
 
         const res = await fetch(`/api/trains/search?${params.toString()}`, {
           signal: controller.signal,
@@ -262,7 +287,18 @@ export default function HomePage() {
   );
 
   useEffect(() => {
-    runSearch(fromStation.code, toStation.code, journeyDate, classFilter, quota);
+    const sp = new URLSearchParams(window.location.search);
+    const paramFrom = sp.get('from')?.trim().toUpperCase();
+    const paramTo = sp.get('to')?.trim().toUpperCase();
+    const startFrom =
+      paramFrom && paramFrom !== toStation.code ? paramFrom : fromStation.code;
+    const startTo =
+      paramTo && paramTo !== startFrom
+        ? paramTo
+        : startFrom === DEFAULT_TO.code
+          ? DEFAULT_FROM.code
+          : toStation.code;
+    runSearch(startFrom, startTo, journeyDate, classFilter, quota);
     return () => searchControllerRef.current?.abort();
     // Initial load only
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -432,6 +468,7 @@ export default function HomePage() {
                     <option value="SL">SL · Sleeper</option>
                     <option value="CC">CC · Chair Car</option>
                     <option value="EC">EC · Exec Chair</option>
+                    <option value="2S">2S · Second Sitting</option>
                   </select>
                 </div>
 
@@ -453,6 +490,7 @@ export default function HomePage() {
                     <option value="PT">PT · Premium Tatkal</option>
                     <option value="LD">LD · Ladies</option>
                     <option value="SS">SS · Senior Citizen</option>
+                    <option value="CU">CU · Current Booking (24h)</option>
                   </select>
                 </div>
               </div>
@@ -620,22 +658,35 @@ export default function HomePage() {
         ) : filteredTrains.length === 0 ? (
           <div className="rounded-3xl border border-[#E5DFD2] bg-white p-8 text-center">
             <h3 className="text-base font-bold text-[#0F172A]">
-              No direct trains matched this exact filter
+              No direct trains matched this exact filter or weekday
             </h3>
             <p className="mt-1 text-xs text-[#64748B]">
-              Try clearing the class filter, turning off &ldquo;75%+ Confirm Only&rdquo;, or picking one of the flagship corridors above.
+              Try clearing the class filter, showing trains running on other weekdays, or picking one of the flagship corridors above.
             </p>
-            <button
-              type="button"
-              onClick={() => {
-                setClassFilter('');
-                setHighChanceOnly(false);
-                runSearch(fromStation.code, toStation.code, journeyDate, '', quota);
-              }}
-              className="mt-4 inline-flex min-h-10 items-center rounded-xl bg-[#0F172A] px-4 text-xs font-semibold text-white"
-            >
-              Reset Filters
-            </button>
+            <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setClassFilter('');
+                  setHighChanceOnly(false);
+                  runSearch(fromStation.code, toStation.code, journeyDate, '', quota);
+                }}
+                className="inline-flex min-h-10 items-center rounded-xl bg-[#0F172A] px-4 text-xs font-semibold text-white"
+              >
+                Reset Filters
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setClassFilter('');
+                  setHighChanceOnly(false);
+                  runSearch(fromStation.code, toStation.code, journeyDate, '', quota, true);
+                }}
+                className="inline-flex min-h-10 items-center rounded-xl border border-[#E5DFD2] bg-[#FAF8F4] px-4 text-xs font-semibold text-[#0F172A] hover:border-[#D94E28]"
+              >
+                Show All Weekly Trains
+              </button>
+            </div>
           </div>
         ) : (
           <div className="space-y-4">
@@ -644,7 +695,7 @@ export default function HomePage() {
                 key={train.trainNumber}
                 train={train}
                 onSelectClass={(selectedTrain, cls) =>
-                  setCheckoutTarget({ train: selectedTrain, cls })
+                  setCheckoutTarget({ train: selectedTrain, cls, legDate: journeyDate })
                 }
               />
             ))}
@@ -656,13 +707,15 @@ export default function HomePage() {
         <BookingDrawer
           train={checkoutTarget.train}
           selectedClass={checkoutTarget.cls}
-          journeyDate={journeyDate}
+          journeyDate={checkoutTarget.legDate || journeyDate}
           quota={quota}
           boardingStationCode={checkoutTarget.boardingStationCode}
           onClose={() => setCheckoutTarget(null)}
           onBooked={(booking) => {
+            const pendingLeg = checkoutTarget.pendingSecondLeg ?? null;
+            const legDate = checkoutTarget.legDate || journeyDate;
             setCheckoutTarget(null);
-            setIssuedTicket(booking);
+            setIssuedTicket({ booking, pendingSecondLeg: pendingLeg, legDate });
             runSearch(fromStation.code, toStation.code, journeyDate, classFilter, quota);
           }}
         />
@@ -670,7 +723,13 @@ export default function HomePage() {
 
       {issuedTicket && (
         <TicketPassModal
-          booking={issuedTicket}
+          booking={issuedTicket.booking}
+          pendingSecondLeg={issuedTicket.pendingSecondLeg}
+          onProceedSecondLeg={(leg) => {
+            const dateToUse = issuedTicket.legDate || journeyDate;
+            setIssuedTicket(null);
+            openAlternateLegCheckout(leg, undefined, null, dateToUse);
+          }}
           onClose={() => setIssuedTicket(null)}
         />
       )}

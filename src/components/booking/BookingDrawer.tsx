@@ -67,9 +67,16 @@ export function BookingDrawer({
     `web-${train.trainNumber}-${journeyDate}-${createClientId().slice(0, 12)}`
   );
 
-  const maxPassengers = quota === 'TQ' || quota === 'PT' ? 4 : 6;
+  const maxPassengers =
+    quota === 'SS' ? 2 : quota === 'TQ' || quota === 'PT' ? 4 : 6;
   const [passengers, setPassengers] = useState<DraftPassenger[]>(() => [
-    { clientKey: createClientId(), name: '', age: '28', gender: 'M', berthPreference: 'LB' },
+    {
+      clientKey: createClientId(),
+      name: '',
+      age: quota === 'SS' ? '62' : '28',
+      gender: quota === 'LD' ? 'F' : 'M',
+      berthPreference: 'LB',
+    },
   ]);
   const [contactEmail, setContactEmail] = useState('traveler@example.com');
   const [contactPhone, setContactPhone] = useState('9876543210');
@@ -204,6 +211,14 @@ export function BookingDrawer({
             >
               <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
               <span>{errorMsg}</span>
+            </div>
+          )}
+
+          {(quota === 'LD' || quota === 'SS') && (
+            <div className="rounded-2xl border border-[#0D9468]/30 bg-[#ECFDF5] p-3.5 text-xs font-medium text-[#065F46]">
+              {quota === 'LD'
+                ? 'Ladies Quota (LD): Eligible for female passengers or children aged 12 and under.'
+                : 'Senior Citizen Quota (SS): Up to 2 passengers — males aged 60+ or females aged 45+.'}
             </div>
           )}
 

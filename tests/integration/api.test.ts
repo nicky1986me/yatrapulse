@@ -7,6 +7,12 @@ import { GET as listBookings, POST as createBooking } from '@/app/api/bookings/r
 import { DELETE as cancelBooking } from '@/app/api/bookings/[pnr]/route';
 import { POST as simulateChart } from '@/app/api/pnr/[pnr]/simulate-chart/route';
 import { GET as exploreTravel } from '@/app/api/explore/route';
+import { GET as lookupTrains } from '@/app/api/trains/lookup/route';
+import { GET as getTrainSchedule } from '@/app/api/trains/[trainNumber]/schedule/route';
+import { GET as getTrainCoaches } from '@/app/api/trains/[trainNumber]/coaches/route';
+import { GET as getRunningStatus } from '@/app/api/trains/[trainNumber]/running-status/route';
+import { GET as getStationBoard } from '@/app/api/stations/[code]/board/route';
+import { POST as quoteFareApi } from '@/app/api/fares/quote/route';
 
 describe('API Route Handlers integration', () => {
   it('GET /api/stations searches hubs and rejects invalid limit', async () => {
@@ -207,5 +213,131 @@ describe('API Route Handlers integration', () => {
       { params: Promise.resolve({ pnr: '8210457923' }) }
     );
     expect(second.status).toBe(409);
+  });
+
+  it('GET /api/trains/lookup returns matching trains by number or name', async () => {
+    const res = await lookupTrains(
+      new NextRequest('http://localhost/api/trains/lookup?q=12809&limit=5')
+    );
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(Array.isArray(body.data.trains)).toBe(true);
+    expect(body.data.trains.some((t: { trainNumber: string }) => t.trainNumber === '12809')).toBe(
+      true
+    );
+  });
+
+  it('GET /api/trains/[trainNumber]/schedule returns full stops and validates errors', async () => {
+    const okRes = await getTrainSchedule(
+      new NextRequest('http://localhost/api/trains/12809/schedule'),
+      { params: Promise.resolve({ trainNumber: '12809' }) }
+    );
+    expect(okRes.status).toBe(200);
+    const okBody = await okRes.json();
+    expect(okBody.data.trainNumber).toBe('12809');
+    expect(okBody.data.stops.length).toBeGreaterThan(3);
+
+    const invalidRes = await getTrainSchedule(
+      new NextRequest('http://localhost/api/trains/abc/schedule'),
+      { params: Promise.resolve({ trainNumber: 'abc' }) }
+    );
+    expect(invalidRes.status).toBe(422);
+
+    const missingRes = await getTrainSchedule(
+      new NextRequest('http://localhost/api/trains/00000/schedule'),
+      { params: Promise.resolve({ trainNumber: '00000' }) }
+    );
+    expect(missingRes.status).toBe(404);
+  });
+
+  it('GET /api/trains/[trainNumber]/coaches returns rake layout and handles missing train', async () => {
+    const okRes = await getTrainCoaches(
+      new NextRequest('http://localhost/api/trains/22436/coaches'),
+      { params: Promise.resolve({ trainNumber: '22436' }) }
+    );
+    expect(okRes.status).toBe(200);
+    const okBody = await okRes.json();
+    expect(okBody.data.rakeType).toBe('VANDE_BHARAT');
+    expect(okBody.data.coaches.length).toBeGreaterThan(5);
+
+    const missingRes = await getTrainCoaches(
+      new NextRequest('http://localhost/api/trains/00000/coaches'),
+      { params: Promise.resolve({ trainNumber: '00000' }) }
+    );
+    expect(missingRes.status).toBe(404);
+  });
+
+  it('GET /api/trains/[trainNumber]/running-status returns telemetry and validates startDate', async () => {
+    const okRes = await getRunningStatus(
+      new NextRequest('http://localhost/api/trains/12809/running-status?startDate=2026-11-28'),
+      { params: Promise.resolve({ trainNumber: '12809' }) }
+    );
+    expect(okRes.status).toBe(200);
+    const okBody = await okRes.json();
+    expect(okBody.data.trainNumber).toBe('12809');
+    expect(okBody.data.stops.length).toBeGreaterThan(3);
+
+    const badDateRes = await getRunningStatus(
+      new NextRequest('http://localhost/api/trains/12809/running-status?startDate=not-a-date'),
+      { params: Promise.resolve({ trainNumber: '12809' }) }
+    );
+    expect(badDateRes.status).toBe(422);
+  });
+
+  it('GET /api/stations/[code]/board returns live station arrivals/departures and handles unknown codes', async () => {
+    const okRes = await getStationBoard(
+      new NextRequest('http://localhost/api/stations/CPH/board?windowHours=8&direction=all'),
+      { params: Promise.resolve({ code: 'CPH' }) }
+    );
+    expect(okRes.status).toBe(200);
+    const okBody = await okRes.json();
+    expect(okBody.data.station.code).toBe('CPH');
+    expect(okBody.data.entries.length).toBeGreaterThan(0);
+
+    const missingRes = await getStationBoard(
+      new NextRequest('http://localhost/api/stations/ZZZZZ/board'),
+      { params: Promise.resolve({ code: 'ZZZZZ' }) }
+    );
+    expect(missingRes.status).toBe(404);
+  });
+
+  it('POST /api/fares/quote returns itemized breakdown for valid segment and rejects invalid requests', async () => {
+    const okRes = await quoteFareApi(
+      new NextRequest('http://localhost/api/fares/quote', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          trainNumber: '12809',
+          from: 'CPH',
+          to: 'HWH',
+          classCode: '3A',
+          quota: 'GN',
+          passengerCount: 2,
+          freeCancellation: false,
+        }),
+      })
+    );
+    expect(okRes.status).toBe(200);
+    const okBody = await okRes.json();
+    expect(okBody.data.totalFareInr).toBeGreaterThan(0);
+    expect(okBody.data.passengerCount).toBe(2);
+
+    const badJsonRes = await quoteFareApi(
+      new NextRequest('http://localhost/api/fares/quote', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{invalid-json',
+      })
+    );
+    expect(badJsonRes.status).toBe(400);
+
+    const badPayloadRes = await quoteFareApi(
+      new NextRequest('http://localhost/api/fares/quote', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ trainNumber: '12809', classCode: 'BAD', unknownKey: 1 }),
+      })
+    );
+    expect(badPayloadRes.status).toBe(422);
   });
 });

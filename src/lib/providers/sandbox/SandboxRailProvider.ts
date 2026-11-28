@@ -4,6 +4,7 @@ import type {
   BookingRecord,
   ClassAvailability,
   ClassCode,
+  DayOfWeek,
   ExploreQuery,
   FareBreakdown,
   FlightOption,
@@ -11,6 +12,13 @@ import type {
   PnrRecord,
   QuotaCode,
   Station,
+  StationBoardEntry,
+  StationBoardQuery,
+  StationBoardResult,
+  TrainCoachLayout,
+  TrainLookupItem,
+  TrainRunningStatus,
+  TrainScheduleDetail,
   TrainSearchQuery,
   TrainService,
 } from '@/lib/schemas';
@@ -23,7 +31,10 @@ import type {
   TravelProviderAdapter,
   TravelProviderCapabilities,
 } from '../travel-provider.port';
+import { addDaysIso, getWeekdayCode } from '@/lib/date';
 import { calculateConfirmationPrediction } from '@/lib/domain/confirmation-predictor';
+import { buildTrainCoachLayout, inferRakeType } from '@/lib/domain/coach-layout';
+import { simulateTrainRunningStatus } from '@/lib/domain/running-status';
 import {
   calculateCancellationRefund,
   calculateFareBreakdown,
@@ -202,6 +213,69 @@ export class SandboxRailProvider implements TravelProviderAdapter {
     };
   }
 
+  private resolveQuotaSeedCounts(
+    template: SeedTrainTemplate,
+    profile: SeedClassProfile,
+    daysToDeparture: number,
+    quota: QuotaCode,
+    isIntermediateOrigin: boolean
+  ): {
+    status: AvailabilityStatus;
+    availableCount: number;
+    waitlistPosition: number;
+    racPosition: number;
+  } {
+    let status: AvailabilityStatus = profile.status;
+    let availableCount = profile.availableCount;
+    let waitlistPosition = profile.waitlistPosition;
+    let racPosition = profile.racPosition;
+
+    if (
+      isIntermediateOrigin &&
+      quota === 'GN' &&
+      REMOTE_LOCATION_TRAINS.has(template.trainNumber)
+    ) {
+      status = 'RLWL';
+      availableCount = 0;
+      waitlistPosition = profile.classCode === '1A' ? 3 : 8;
+    } else if (quota === 'TQ' || quota === 'PT') {
+      if (status === 'AVL') {
+        availableCount = Math.max(2, Math.floor(availableCount * 0.35));
+      } else {
+        status = 'TQWL';
+        waitlistPosition = Math.max(4, Math.floor(waitlistPosition * 0.6));
+      }
+    } else if (quota === 'LD') {
+      if (status === 'AVL') {
+        availableCount = Math.max(2, Math.floor(availableCount * 0.25));
+      } else {
+        status = 'PQWL';
+        waitlistPosition = Math.max(2, Math.floor(waitlistPosition * 0.35));
+      }
+    } else if (quota === 'SS') {
+      if (status === 'AVL') {
+        availableCount = Math.max(2, Math.floor(availableCount * 0.2));
+      } else {
+        status = 'PQWL';
+        waitlistPosition = Math.max(2, Math.floor(waitlistPosition * 0.3));
+      }
+    } else if (quota === 'CU') {
+      if (daysToDeparture <= 1 && (status === 'AVL' || status === 'RAC')) {
+        status = 'AVL';
+        availableCount = Math.max(2, Math.min(8, Math.floor(availableCount * 0.2) || 4));
+        waitlistPosition = 0;
+        racPosition = 0;
+      } else {
+        status = 'REGRET';
+        availableCount = 0;
+        waitlistPosition = 0;
+        racPosition = 0;
+      }
+    }
+
+    return { status, availableCount, waitlistPosition, racPosition };
+  }
+
   private buildClassAvailability(
     template: SeedTrainTemplate,
     profile: SeedClassProfile,
@@ -213,11 +287,19 @@ export class SandboxRailProvider implements TravelProviderAdapter {
   ): ClassAvailability {
     const key = inventoryKey(template.trainNumber, journeyDate, profile.classCode, quota);
     const override = this.store.inventoryOverrides.get(key);
+    const daysToDeparture = diffDaysUtc(journeyDate, this.now());
 
-    let status: AvailabilityStatus = profile.status;
-    let availableCount = override ? override.availableCount : profile.availableCount;
-    let waitlistPosition = override ? override.waitlistCount : profile.waitlistPosition;
-    let racPosition = override ? override.racCount : profile.racPosition;
+    const seeded = this.resolveQuotaSeedCounts(
+      template,
+      profile,
+      daysToDeparture,
+      quota,
+      isIntermediateOrigin
+    );
+    let status = seeded.status;
+    let availableCount = override ? override.availableCount : seeded.availableCount;
+    let waitlistPosition = override ? override.waitlistCount : seeded.waitlistPosition;
+    let racPosition = override ? override.racCount : seeded.racPosition;
 
     if (override) {
       if (availableCount > 0) {
@@ -227,22 +309,6 @@ export class SandboxRailProvider implements TravelProviderAdapter {
       } else {
         status = profile.status === 'AVL' || profile.status === 'RAC' ? 'GNWL' : profile.status;
         waitlistPosition = Math.max(1, waitlistPosition + 1);
-      }
-    } else if (
-      isIntermediateOrigin &&
-      quota === 'GN' &&
-      REMOTE_LOCATION_TRAINS.has(template.trainNumber)
-    ) {
-      // Model realistic Remote Location Waitlist (RLWL) on intermediate trunk stops.
-      status = 'RLWL';
-      availableCount = 0;
-      waitlistPosition = profile.classCode === '1A' ? 3 : 8;
-    } else if (quota === 'TQ' || quota === 'PT') {
-      if (status === 'AVL') {
-        availableCount = Math.max(2, Math.floor(availableCount * 0.35));
-      } else {
-        status = 'TQWL';
-        waitlistPosition = Math.max(4, Math.floor(waitlistPosition * 0.6));
       }
     }
 
@@ -256,7 +322,6 @@ export class SandboxRailProvider implements TravelProviderAdapter {
       freeCancellation: false,
     });
 
-    const daysToDeparture = diffDaysUtc(journeyDate, this.now());
     const position =
       status === 'AVL'
         ? availableCount
@@ -291,14 +356,17 @@ export class SandboxRailProvider implements TravelProviderAdapter {
     toCode: string,
     journeyDate: string,
     quota: QuotaCode,
-    classCode?: ClassCode
+    classCode?: ClassCode,
+    includeNonRunning = false
   ): TrainService[] {
     const origin = STATION_BY_CODE.get(fromCode);
     const destination = STATION_BY_CODE.get(toCode);
     if (!origin || !destination) return [];
 
+    const searchWeekday = getWeekdayCode(journeyDate);
     const results: TrainService[] = [];
     for (const template of templates) {
+      if (!includeNonRunning && !template.runningDays.includes(searchWeekday)) continue;
       const seg = this.resolveSegment(template, fromCode, toCode);
       if (!seg) continue;
 
@@ -345,7 +413,8 @@ export class SandboxRailProvider implements TravelProviderAdapter {
     toCode: string,
     journeyDate: string,
     quota: QuotaCode,
-    classCode?: ClassCode
+    classCode?: ClassCode,
+    includeNonRunning = false
   ): TrainService[] {
     const candidates = TRAINS_AT_STATION.get(fromCode) ?? [];
     return this.buildDirectTrainsFromTemplates(
@@ -354,7 +423,8 @@ export class SandboxRailProvider implements TravelProviderAdapter {
       toCode,
       journeyDate,
       quota,
-      classCode
+      classCode,
+      includeNonRunning
     ).slice(0, 40);
   }
 
@@ -472,6 +542,13 @@ export class SandboxRailProvider implements TravelProviderAdapter {
       return { firstLegs, secondLegs };
     }
 
+    const journeyWeekday = getWeekdayCode(journeyDate);
+    const validLeg2Weekdays = new Set<DayOfWeek>([
+      journeyWeekday,
+      getWeekdayCode(addDaysIso(journeyDate, 1)),
+      getWeekdayCode(addDaysIso(journeyDate, 2)),
+    ]);
+
     const maxLegs = 36;
     const maxPerTrain = 2;
     const maxPerHub = 4;
@@ -480,6 +557,7 @@ export class SandboxRailProvider implements TravelProviderAdapter {
 
     for (const template of fromTrains) {
       if (firstLegs.length >= maxLegs) break;
+      if (!template.runningDays.includes(journeyWeekday)) continue;
       const idxMap = TRAIN_STOP_INDEX.get(template.trainNumber);
       const fromIdx = idxMap?.get(fromCode);
       if (fromIdx === undefined) continue;
@@ -531,6 +609,7 @@ export class SandboxRailProvider implements TravelProviderAdapter {
 
     for (const template of toTrains) {
       if (secondLegs.length >= maxLegs) break;
+      if (!template.runningDays.some((d) => validLeg2Weekdays.has(d))) continue;
       const idxMap = TRAIN_STOP_INDEX.get(template.trainNumber);
       const toIdx = idxMap?.get(toCode);
       if (toIdx === undefined) continue;
@@ -596,16 +675,18 @@ export class SandboxRailProvider implements TravelProviderAdapter {
       throw new NotFoundError('STATION_NOT_FOUND', `Unknown destination station: ${query.to}`);
     }
 
+    const includeNonRunning = Boolean(query.includeNonRunning);
     const trains = this.findDirectTrains(
       from.code,
       to.code,
       query.date,
       query.quota,
-      query.classCode
+      query.classCode,
+      includeNonRunning
     );
 
     const fullCatalogDirect = query.classCode
-      ? this.findDirectTrains(from.code, to.code, query.date, query.quota)
+      ? this.findDirectTrains(from.code, to.code, query.date, query.quota, undefined, includeNonRunning)
       : trains;
 
     const nearbyTrains: TrainService[] = [];
@@ -621,7 +702,14 @@ export class SandboxRailProvider implements TravelProviderAdapter {
         for (const altTo of toAlts) {
           if (altFrom.code === from.code && altTo.code === to.code) continue;
           nearbyTrains.push(
-            ...this.findDirectTrains(altFrom.code, altTo.code, query.date, query.quota)
+            ...this.findDirectTrains(
+              altFrom.code,
+              altTo.code,
+              query.date,
+              query.quota,
+              undefined,
+              includeNonRunning
+            )
           );
         }
       }
@@ -686,6 +774,210 @@ export class SandboxRailProvider implements TravelProviderAdapter {
       route: { from, to, journeyDate: query.date },
       trains: finalTrains,
       alternateRoutes,
+    };
+  }
+
+  async lookupTrains(query: string, limit = 12): Promise<TrainLookupItem[]> {
+    const clean = query.trim().toLowerCase();
+    const toLookupItem = (t: SeedTrainTemplate): TrainLookupItem => {
+      const first = t.stops[0]!;
+      const last = t.stops[t.stops.length - 1]!;
+      return {
+        trainNumber: t.trainNumber,
+        trainName: t.trainName,
+        trainType: t.trainType,
+        originCode: first.stationCode,
+        originName: first.stationName,
+        destinationCode: last.stationCode,
+        destinationName: last.stationName,
+        runningDays: [...t.runningDays],
+      };
+    };
+
+    if (!clean) {
+      return SEED_TRAINS.slice(0, limit).map(toLookupItem);
+    }
+
+    const scored: Array<{ template: SeedTrainTemplate; score: number }> = [];
+    for (const t of SEED_TRAINS) {
+      const numLower = t.trainNumber.toLowerCase();
+      const nameLower = t.trainName.toLowerCase();
+      let score = 0;
+      if (numLower === clean) score = 200;
+      else if (numLower.startsWith(clean)) score = 150;
+      else if (nameLower.startsWith(clean)) score = 120;
+      else if (nameLower.includes(clean)) score = 80;
+      if (score > 0) {
+        if (CURATED_TRAIN_NUMBERS.has(t.trainNumber)) score += 10;
+        scored.push({ template: t, score });
+      }
+    }
+
+    return scored
+      .sort(
+        (a, b) =>
+          b.score - a.score ||
+          a.template.trainNumber.localeCompare(b.template.trainNumber)
+      )
+      .slice(0, limit)
+      .map((item) => toLookupItem(item.template));
+  }
+
+  async getTrainSchedule(trainNumber: string): Promise<TrainScheduleDetail> {
+    const template = TRAIN_BY_NUMBER.get(trainNumber);
+    if (!template) {
+      throw new NotFoundError('TRAIN_NOT_FOUND', `Train ${trainNumber} not found`);
+    }
+    const first = template.stops[0]!;
+    const last = template.stops[template.stops.length - 1]!;
+    const depMins = parseMinutes(first.departureTime, first.dayOffset);
+    const arrMins = parseMinutes(last.arrivalTime, last.dayOffset);
+
+    return {
+      trainNumber: template.trainNumber,
+      trainName: template.trainName,
+      trainType: template.trainType,
+      rakeType: inferRakeType(template.trainType),
+      punctualityScore: template.punctualityScore,
+      hasPantry: template.hasPantry,
+      runningDays: [...template.runningDays],
+      totalDistanceKm: Math.max(40, last.distanceKm - first.distanceKm),
+      totalDurationMinutes: Math.max(30, arrMins - depMins),
+      stops: [...template.stops],
+      classes: template.classes.map((c) => c.classCode),
+    };
+  }
+
+  async getTrainCoachLayout(
+    trainNumber: string,
+    _stationCode?: string
+  ): Promise<TrainCoachLayout> {
+    const template = TRAIN_BY_NUMBER.get(trainNumber);
+    if (!template) {
+      throw new NotFoundError('TRAIN_NOT_FOUND', `Train ${trainNumber} not found`);
+    }
+    return buildTrainCoachLayout({
+      trainNumber: template.trainNumber,
+      trainName: template.trainName,
+      trainType: template.trainType,
+      hasPantry: template.hasPantry,
+      classes: template.classes.map((c) => c.classCode),
+    });
+  }
+
+  async getRunningStatus(
+    trainNumber: string,
+    startDate: string
+  ): Promise<TrainRunningStatus> {
+    const template = TRAIN_BY_NUMBER.get(trainNumber);
+    if (!template) {
+      throw new NotFoundError('TRAIN_NOT_FOUND', `Train ${trainNumber} not found`);
+    }
+    return simulateTrainRunningStatus({
+      trainNumber: template.trainNumber,
+      trainName: template.trainName,
+      trainType: template.trainType,
+      stops: template.stops,
+      startDate,
+      now: this.now(),
+    });
+  }
+
+  async getStationBoard(query: StationBoardQuery): Promise<StationBoardResult> {
+    const station = STATION_BY_CODE.get(query.stationCode);
+    if (!station) {
+      throw new NotFoundError(
+        'STATION_NOT_FOUND',
+        `Unknown station code: ${query.stationCode}`
+      );
+    }
+
+    const siblingHubs = station.nearbyGroup
+      ? SEED_STATIONS.filter(
+          (s) => s.nearbyGroup === station.nearbyGroup && s.code !== station.code
+        )
+      : [];
+
+    const now = this.now();
+    const istDate = new Date(now.getTime() + 330 * 60_000);
+    const nowIstMinutes = istDate.getUTCHours() * 60 + istDate.getUTCMinutes();
+    const todayIso = istDate.toISOString().slice(0, 10);
+    const todayWeekday = getWeekdayCode(todayIso);
+    const maxWindowMins = query.windowHours * 60;
+
+    const addMinutesToClock = (hhmm: string, deltaMins: number): string => {
+      const total = (parseMinutes(hhmm, 0) + deltaMins + 1440) % 1440;
+      const h = String(Math.floor(total / 60)).padStart(2, '0');
+      const m = String(total % 60).padStart(2, '0');
+      return `${h}:${m}`;
+    };
+
+    const rawEntries: Array<{ entry: StationBoardEntry; offsetMins: number }> = [];
+    const trainsAtHub = TRAINS_AT_STATION.get(station.code) ?? [];
+
+    for (const template of trainsAtHub) {
+      const idx = TRAIN_STOP_INDEX.get(template.trainNumber)?.get(station.code);
+      if (idx === undefined) continue;
+      if (query.direction === 'arrivals' && idx === 0) continue;
+      if (query.direction === 'departures' && idx === template.stops.length - 1) continue;
+
+      const stop = template.stops[idx]!;
+      const origin = template.stops[0]!;
+      const dest = template.stops[template.stops.length - 1]!;
+      const refClock =
+        query.direction === 'arrivals'
+          ? stop.arrivalTime
+          : idx === 0
+            ? stop.departureTime
+            : stop.arrivalTime;
+      const schedMins = parseMinutes(refClock, 0);
+      let diff = schedMins - nowIstMinutes;
+      if (diff < -30) diff += 1440;
+      if (diff > maxWindowMins) continue;
+
+      const delaySeed =
+        (Number(template.trainNumber.slice(-2)) * 7 + idx * 3) %
+        (template.trainType === 'RAJDHANI' || template.trainType === 'VANDE_BHARAT'
+          ? 9
+          : 22);
+      const delayMinutes = idx === 0 ? 0 : delaySeed;
+
+      rawEntries.push({
+        offsetMins: diff,
+        entry: {
+          trainNumber: template.trainNumber,
+          trainName: template.trainName,
+          trainType: template.trainType,
+          originCode: origin.stationCode,
+          originName: origin.stationName,
+          destinationCode: dest.stationCode,
+          destinationName: dest.stationName,
+          scheduledArrival: stop.arrivalTime,
+          scheduledDeparture: stop.departureTime,
+          etaArrival: idx === 0 ? stop.arrivalTime : addMinutesToClock(stop.arrivalTime, delayMinutes),
+          etaDeparture: addMinutesToClock(stop.departureTime, delayMinutes),
+          delayMinutes,
+          haltMinutes: stop.haltMinutes,
+          platform: stop.platform,
+          runningDays: [...template.runningDays],
+          runsToday: template.runningDays.includes(todayWeekday),
+          classes: template.classes.map((c) => c.classCode),
+        },
+      });
+    }
+
+    const entries = rawEntries
+      .sort((a, b) => a.offsetMins - b.offsetMins)
+      .slice(0, 40)
+      .map((item) => item.entry);
+
+    return {
+      station,
+      siblingHubs,
+      windowHours: query.windowHours,
+      direction: query.direction,
+      entries,
+      source: 'SANDBOX_TIMETABLE',
     };
   }
 
@@ -780,7 +1072,20 @@ export class SandboxRailProvider implements TravelProviderAdapter {
   }
 
   async quoteFare(input: FareQuoteQuery): Promise<FareBreakdown> {
-    const template = TRAIN_BY_NUMBER.get(input.trainNumber);
+    let template = TRAIN_BY_NUMBER.get(input.trainNumber);
+    if (!template && input.from && input.to) {
+      const fromSt = STATION_BY_CODE.get(input.from);
+      const toSt = STATION_BY_CODE.get(input.to);
+      if (fromSt && toSt) {
+        template = resolvePanIndiaCorridorTrain(
+          input.trainNumber,
+          fromSt,
+          toSt,
+          STATION_COORDS,
+          CURATED_TRAIN_NUMBERS
+        );
+      }
+    }
     if (!template) {
       throw new NotFoundError('TRAIN_NOT_FOUND', `Train ${input.trainNumber} not found`);
     }
@@ -791,8 +1096,16 @@ export class SandboxRailProvider implements TravelProviderAdapter {
         `Class ${input.classCode} not offered on train ${input.trainNumber}`
       );
     }
+
+    let distanceRatio = 1;
+    if (input.from && input.to) {
+      const seg = this.resolveSegment(template, input.from, input.to);
+      if (seg) distanceRatio = seg.distanceRatio;
+    }
+    const scaledBase = Math.max(95, Math.round(cls.baseFarePerPax * distanceRatio));
+
     return calculateFareBreakdown({
-      baseFarePerPax: cls.baseFarePerPax,
+      baseFarePerPax: scaledBase,
       trainType: template.trainType,
       classCode: input.classCode,
       quota: input.quota,
@@ -868,19 +1181,22 @@ export class SandboxRailProvider implements TravelProviderAdapter {
       request.quota
     );
     const existingOverride = this.store.inventoryOverrides.get(invKey);
+    const seededCounts = this.resolveQuotaSeedCounts(
+      template,
+      classProfile,
+      diffDaysUtc(request.journeyDate, this.now()),
+      request.quota,
+      seg.fromIdx > 0
+    );
     const currentAvailable = existingOverride
       ? existingOverride.availableCount
-      : request.quota === 'TQ' || request.quota === 'PT'
-        ? classProfile.status === 'AVL'
-          ? Math.max(2, Math.floor(classProfile.availableCount * 0.35))
-          : 0
-        : classProfile.availableCount;
+      : seededCounts.availableCount;
     const currentWaitlist = existingOverride
       ? existingOverride.waitlistCount
-      : classProfile.waitlistPosition;
+      : seededCounts.waitlistPosition;
     const currentRac = existingOverride
       ? existingOverride.racCount
-      : classProfile.racPosition;
+      : seededCounts.racPosition;
 
     const currentAvail = this.buildClassAvailability(
       template,

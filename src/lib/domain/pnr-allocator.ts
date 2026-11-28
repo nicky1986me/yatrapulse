@@ -52,24 +52,50 @@ export function allocatePassengers(params: {
   let remainingConfirmed = params.availableCount;
   let nextWaitlist = params.currentWaitlist;
   let nextRac = params.currentRac;
-  let baseBerth = randomInt(12, 48);
+  const usedBerths = new Set<number>();
 
   let usedConfirmed = 0;
   let addedWaitlist = 0;
   let anyWaitlist = false;
   let anyRac = false;
 
-  const passengers: Passenger[] = params.inputs.map((pax, index) => {
+  const isSeatClass = params.classCode === 'CC' || params.classCode === 'EC' || params.classCode === '2S';
+  const maxBerth = params.classCode === '1A' ? 24 : params.classCode === '2A' ? 52 : 72;
+
+  const pickBerth = (pref: BerthPreference): { berthNumber: number; berthType: BerthPreference } => {
+    const start = randomInt(8, Math.min(48, maxBerth - 6));
+    const twoTierCycle: BerthPreference[] = ['LB', 'UB', 'LB', 'UB', 'SL', 'SU'];
+    const seatCycle: BerthPreference[] = ['WS', 'NONE', 'NONE', 'NONE', 'WS'];
+    const cycle = isSeatClass ? seatCycle : params.classCode === '2A' || params.classCode === '1A' ? twoTierCycle : BERTH_CYCLE;
+
+    for (let offset = 0; offset < maxBerth; offset += 1) {
+      const candidate = ((start + offset - 1) % maxBerth) + 1;
+      if (usedBerths.has(candidate)) continue;
+      const layoutType = cycle[(candidate - 1) % cycle.length] ?? 'LB';
+      if (pref === 'NONE' || layoutType === pref) {
+        usedBerths.add(candidate);
+        return { berthNumber: candidate, berthType: layoutType === 'NONE' ? pref : layoutType };
+      }
+    }
+
+    for (let b = 1; b <= maxBerth; b += 1) {
+      if (!usedBerths.has(b)) {
+        usedBerths.add(b);
+        const layoutType = cycle[(b - 1) % cycle.length] ?? 'LB';
+        return { berthNumber: b, berthType: layoutType === 'NONE' ? 'WS' : layoutType };
+      }
+    }
+
+    return { berthNumber: start, berthType: pref === 'NONE' ? 'LB' : pref };
+  };
+
+  const passengers: Passenger[] = params.inputs.map((pax) => {
     const id = randomUUID();
 
     if (remainingConfirmed > 0) {
       remainingConfirmed -= 1;
       usedConfirmed += 1;
-      const berthNumber = baseBerth + index;
-      const berthType: BerthPreference =
-        pax.berthPreference !== 'NONE'
-          ? pax.berthPreference
-          : (BERTH_CYCLE[berthNumber % BERTH_CYCLE.length] ?? 'LB');
+      const { berthNumber, berthType } = pickBerth(pax.berthPreference);
       const statusText = `CNF/${coach}/${berthNumber}/${berthType}`;
       return {
         id,

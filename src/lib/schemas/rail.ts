@@ -130,11 +130,148 @@ export const TrainSearchQuerySchema = z
     date: IsoDateSchema,
     classCode: ClassCodeSchema.optional(),
     quota: QuotaCodeSchema.default('GN'),
+    includeNonRunning: z.boolean().optional(),
   })
   .refine((v) => v.from !== v.to, {
     message: 'Origin and destination stations must differ',
     path: ['to'],
   });
+
+export const RakeTypeSchema = z.enum(['LHB', 'ICF', 'VANDE_BHARAT']);
+
+export const CoachLayoutTemplateIdSchema = z.enum([
+  'LOCO',
+  'EOG',
+  'PC',
+  'GS',
+  'LHB_1A_24',
+  'LHB_2A_52',
+  'LHB_3A_72',
+  'LHB_3E_83',
+  'LHB_SL_72',
+  'ICF_SL_72',
+  'VB_CC_78',
+  'VB_EC_52',
+  'CHAIR_2S_108',
+]);
+
+export const CoachSpecSchema = z.object({
+  position: z.number().int().positive(),
+  coachCode: z.string().min(1).max(8),
+  classCode: ClassCodeSchema.optional(),
+  seatCapacity: z.number().int().nonnegative(),
+  layoutTemplateId: CoachLayoutTemplateIdSchema,
+});
+
+export const TrainCoachLayoutSchema = z.object({
+  trainNumber: TrainNumberSchema,
+  trainName: z.string(),
+  rakeType: RakeTypeSchema,
+  coaches: z.array(CoachSpecSchema),
+  sourceNotice: z.string(),
+});
+
+export const LiveStopTelemetrySchema = z.object({
+  stationCode: StationCodeSchema,
+  stationName: z.string(),
+  dayOffset: z.number().int().nonnegative(),
+  distanceKm: z.number().int().nonnegative(),
+  platform: z.string(),
+  scheduledArrival: z.string(),
+  actualOrEtaArrival: z.string(),
+  scheduledDeparture: z.string(),
+  actualOrEtaDeparture: z.string(),
+  delayMinutes: z.number().int(),
+  haltMinutes: z.number().int().nonnegative(),
+  stopState: z.enum(['DEPARTED', 'AT_STATION', 'UPCOMING']),
+});
+
+export const TrainRunningStatusSchema = z.object({
+  trainNumber: TrainNumberSchema,
+  trainName: z.string(),
+  trainType: TrainTypeSchema,
+  startDate: IsoDateSchema,
+  currentStationCode: StationCodeSchema,
+  currentStationName: z.string(),
+  nextStationCode: StationCodeSchema.optional(),
+  nextStationName: z.string().optional(),
+  overallDelayMinutes: z.number().int(),
+  runningState: z.enum([
+    'ON_TIME',
+    'DELAYED',
+    'BEFORE_TIME',
+    'TERMINATED',
+    'YET_TO_START',
+  ]),
+  statusSummary: z.string(),
+  lastUpdatedIso: z.string(),
+  stops: z.array(LiveStopTelemetrySchema),
+  source: z.enum(['SANDBOX_SIMULATED', 'PARTNER_NTES']),
+});
+
+export const TrainScheduleDetailSchema = z.object({
+  trainNumber: TrainNumberSchema,
+  trainName: z.string(),
+  trainType: TrainTypeSchema,
+  rakeType: RakeTypeSchema,
+  punctualityScore: z.number().int().min(50).max(100),
+  hasPantry: z.boolean(),
+  runningDays: z.array(DayOfWeekSchema),
+  totalDistanceKm: z.number().int().positive(),
+  totalDurationMinutes: z.number().int().positive(),
+  stops: z.array(RouteStopSchema),
+  classes: z.array(ClassCodeSchema),
+});
+
+export const StationBoardQuerySchema = z.object({
+  stationCode: StationCodeSchema,
+  windowHours: z.coerce
+    .number()
+    .int()
+    .refine((n) => n === 2 || n === 4 || n === 8, 'windowHours must be 2, 4, or 8')
+    .default(4),
+  direction: z.enum(['all', 'arrivals', 'departures']).default('all'),
+});
+
+export const StationBoardEntrySchema = z.object({
+  trainNumber: TrainNumberSchema,
+  trainName: z.string(),
+  trainType: TrainTypeSchema,
+  originCode: StationCodeSchema,
+  originName: z.string(),
+  destinationCode: StationCodeSchema,
+  destinationName: z.string(),
+  scheduledArrival: z.string(),
+  scheduledDeparture: z.string(),
+  etaArrival: z.string(),
+  etaDeparture: z.string(),
+  delayMinutes: z.number().int(),
+  haltMinutes: z.number().int().nonnegative(),
+  platform: z.string(),
+  runningDays: z.array(DayOfWeekSchema),
+  runsToday: z.boolean(),
+  classes: z.array(ClassCodeSchema),
+});
+
+export const StationBoardResultSchema = z.object({
+  station: StationSchema,
+  siblingHubs: z.array(StationSchema),
+  windowHours: z.number().int(),
+  direction: z.enum(['all', 'arrivals', 'departures']),
+  entries: z.array(StationBoardEntrySchema),
+  source: z.enum(['SANDBOX_TIMETABLE', 'PARTNER_NTES']),
+});
+
+export const TrainLookupItemSchema = z.object({
+  trainNumber: TrainNumberSchema,
+  trainName: z.string(),
+  trainType: TrainTypeSchema,
+  originCode: StationCodeSchema,
+  originName: z.string(),
+  destinationCode: StationCodeSchema,
+  destinationName: z.string(),
+  runningDays: z.array(DayOfWeekSchema),
+});
 
 export type Station = z.infer<typeof StationSchema>;
 export type PredictionFactor = z.infer<typeof PredictionFactorSchema>;
@@ -148,3 +285,14 @@ export type TrainService = z.infer<typeof TrainServiceSchema>;
 export type AlternateRouteLeg = z.infer<typeof AlternateRouteLegSchema>;
 export type AlternateRouteSuggestion = z.infer<typeof AlternateRouteSuggestionSchema>;
 export type TrainSearchQuery = z.infer<typeof TrainSearchQuerySchema>;
+export type RakeType = z.infer<typeof RakeTypeSchema>;
+export type CoachLayoutTemplateId = z.infer<typeof CoachLayoutTemplateIdSchema>;
+export type CoachSpec = z.infer<typeof CoachSpecSchema>;
+export type TrainCoachLayout = z.infer<typeof TrainCoachLayoutSchema>;
+export type LiveStopTelemetry = z.infer<typeof LiveStopTelemetrySchema>;
+export type TrainRunningStatus = z.infer<typeof TrainRunningStatusSchema>;
+export type TrainScheduleDetail = z.infer<typeof TrainScheduleDetailSchema>;
+export type StationBoardQuery = z.infer<typeof StationBoardQuerySchema>;
+export type StationBoardEntry = z.infer<typeof StationBoardEntrySchema>;
+export type StationBoardResult = z.infer<typeof StationBoardResultSchema>;
+export type TrainLookupItem = z.infer<typeof TrainLookupItemSchema>;

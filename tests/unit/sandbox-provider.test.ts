@@ -153,7 +153,7 @@ describe('SandboxRailProvider booking & PNR lifecycle', () => {
     const cphToCsmt = await provider.searchTrains({
       from: 'CPH',
       to: 'CSMT',
-      date: '2026-12-05',
+      date: '2026-12-06',
       quota: 'GN',
     });
     expect(cphToCsmt.trains.length).toBeGreaterThanOrEqual(2);

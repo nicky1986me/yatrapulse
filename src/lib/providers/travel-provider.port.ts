@@ -10,6 +10,12 @@ import type {
   PnrRecord,
   QuotaCode,
   Station,
+  StationBoardQuery,
+  StationBoardResult,
+  TrainCoachLayout,
+  TrainLookupItem,
+  TrainRunningStatus,
+  TrainScheduleDetail,
   TrainSearchQuery,
   TrainService,
 } from '@/lib/schemas';
@@ -33,6 +39,8 @@ export interface TrainSearchResult {
 
 export interface FareQuoteQuery {
   readonly trainNumber: string;
+  readonly from?: string;
+  readonly to?: string;
   readonly classCode: ClassCode;
   readonly quota: QuotaCode;
   readonly passengerCount: number;
@@ -62,7 +70,12 @@ export interface CancellationResult {
 export interface TravelProviderAdapter {
   getCapabilities(): TravelProviderCapabilities;
   searchStations(query: string, limit?: number): Promise<Station[]>;
+  lookupTrains(query: string, limit?: number): Promise<TrainLookupItem[]>;
   searchTrains(query: TrainSearchQuery): Promise<TrainSearchResult>;
+  getTrainSchedule(trainNumber: string): Promise<TrainScheduleDetail>;
+  getTrainCoachLayout(trainNumber: string, stationCode?: string): Promise<TrainCoachLayout>;
+  getRunningStatus(trainNumber: string, startDate: string): Promise<TrainRunningStatus>;
+  getStationBoard(query: StationBoardQuery): Promise<StationBoardResult>;
   lookupPnr(pnr: string): Promise<PnrRecord | null>;
   simulateChartPreparation(pnr: string, sessionId: string): Promise<PnrRecord>;
   quoteFare(input: FareQuoteQuery): Promise<FareBreakdown>;

@@ -9,12 +9,14 @@ import { formatLocalIsoDate } from '@/lib/date';
 export async function GET(req: NextRequest) {
   try {
     checkRateLimit(req, 'trains-search', 90, 60_000);
+    const rawInclude = req.nextUrl.searchParams.get('includeNonRunning');
     const parsed = TrainSearchQuerySchema.parse({
       from: req.nextUrl.searchParams.get('from') ?? '',
       to: req.nextUrl.searchParams.get('to') ?? '',
       date: req.nextUrl.searchParams.get('date') ?? '',
       classCode: req.nextUrl.searchParams.get('classCode') || undefined,
       quota: req.nextUrl.searchParams.get('quota') || undefined,
+      includeNonRunning: rawInclude === 'true' ? true : undefined,
     });
 
     if (parsed.date < formatLocalIsoDate()) {

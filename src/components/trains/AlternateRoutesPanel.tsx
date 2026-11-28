@@ -103,16 +103,17 @@ export function AlternateRoutesPanel({
                   ₹{alt.totalFareInr.toLocaleString('en-IN')}
                 </span>
                 <div className="flex items-center gap-2">
-                  {singleLeg && onBookAlternative ? (
+                  {onBookAlternative && (
                     <button
                       type="button"
                       onClick={() => onBookAlternative(alt)}
                       className="interactive-surface inline-flex min-h-8 items-center gap-1.5 rounded-xl bg-[#0D9468] px-3 text-xs font-bold text-white hover:bg-[#087451]"
                     >
                       <Ticket className="h-3.5 w-3.5" />
-                      <span>Book Confirmed</span>
+                      <span>{singleLeg ? 'Book Confirmed' : 'Book 2-Leg Split'}</span>
                     </button>
-                  ) : (
+                  )}
+                  {!singleLeg &&
                     onQuickSearchLeg &&
                     alt.legs[0] && (
                       <button
@@ -126,11 +127,10 @@ export function AlternateRoutesPanel({
                         }
                         className="inline-flex min-h-8 items-center gap-1 text-xs font-bold text-[#D94E28] hover:underline"
                       >
-                        <span>Inspect Leg</span>
+                        <span>Inspect Leg 1</span>
                         <ArrowRight className="h-3.5 w-3.5" />
                       </button>
-                    )
-                  )}
+                    )}
                 </div>
               </div>
             </div>

@@ -41,7 +41,7 @@ export const IsoDateSchema = z
 
 export const ClassCodeSchema = z.enum(['1A', '2A', '3A', '3E', 'SL', 'CC', 'EC', '2S']);
 
-export const QuotaCodeSchema = z.enum(['GN', 'TQ', 'PT', 'LD', 'SS']);
+export const QuotaCodeSchema = z.enum(['GN', 'TQ', 'PT', 'LD', 'SS', 'CU']);
 
 export const BerthPreferenceSchema = z.enum(['LB', 'MB', 'UB', 'SL', 'SU', 'WS', 'NONE']);
 

@@ -102,6 +102,28 @@ export const CreateBookingRequestSchema = z
       message: 'Maximum 4 passengers are permitted per booking in Tatkal/Premium Tatkal quota',
       path: ['passengers'],
     }
+  )
+  .refine(
+    (v) =>
+      v.quota !== 'LD' ||
+      v.passengers.every((p) => p.gender === 'F' || p.age <= 12),
+    {
+      message: 'Ladies quota (LD) is valid only for female travellers or children aged 12 and under',
+      path: ['passengers'],
+    }
+  )
+  .refine(
+    (v) =>
+      v.quota !== 'SS' ||
+      (v.passengers.length <= 2 &&
+        v.passengers.every(
+          (p) => (p.gender === 'M' && p.age >= 60) || (p.gender === 'F' && p.age >= 45)
+        )),
+    {
+      message:
+        'Senior Citizen Lower Berth quota (SS) supports up to 2 travellers aged 60+ (male) or 45+ (female)',
+      path: ['passengers'],
+    }
   );
 
 export const BookingRecordSchema = z.object({
