@@ -5,6 +5,8 @@ import type {
   RouteStop,
   TrainType,
 } from '@/lib/schemas';
+import rawAllIndiaTrains from './all-india-trains.json';
+import { STATION_BY_CODE } from './seed-stations';
 
 export interface SeedClassProfile {
   readonly classCode: ClassCode;
@@ -28,7 +30,7 @@ export interface SeedTrainTemplate {
 
 const ALL_DAYS: readonly DayOfWeek[] = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'];
 
-export const SEED_TRAINS: readonly SeedTrainTemplate[] = [
+const HANDCRAFTED_TRAINS: readonly SeedTrainTemplate[] = [
   {
     trainNumber: '12952',
     trainName: 'Mumbai Tejas Rajdhani Express',
@@ -521,3 +523,172 @@ export const SEED_TRAINS: readonly SeedTrainTemplate[] = [
     ],
   },
 ];
+
+type CompactTrainTuple = readonly [string, string, string, number, number, string, string];
+
+const TYPE_CODE_TO_TRAIN_TYPE: Record<string, TrainType> = {
+  R: 'RAJDHANI',
+  S: 'SHATABDI',
+  V: 'VANDE_BHARAT',
+  D: 'DURONTO',
+  F: 'SUPERFAST',
+  E: 'MAIL_EXPRESS',
+};
+
+function hashSeed(input: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < input.length; i += 1) {
+    h ^= input.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+function hmToMinutes(hm: string): number {
+  const [h, m] = hm.split(':').map(Number);
+  return (h || 0) * 60 + (m || 0);
+}
+
+function decodeDataMeetTrain(row: CompactTrainTuple): SeedTrainTemplate {
+  const [
+    trainNumber,
+    trainName,
+    typeCode,
+    punctualityScore,
+    hasPantryFlag,
+    stopsCompact,
+    classesCompact,
+  ] = row;
+  const trainType = TYPE_CODE_TO_TRAIN_TYPE[typeCode] ?? 'MAIL_EXPRESS';
+  const baseHash = hashSeed(trainNumber);
+
+  const stops: RouteStop[] = stopsCompact.split(';').map((seg, idx) => {
+    const [
+      stationCode = '',
+      arrivalTime = '00:00',
+      departureTime = '00:00',
+      dayStr = '0',
+      distStr = '0',
+    ] = seg.split(',');
+    const arrM = hmToMinutes(arrivalTime);
+    const depM = hmToMinutes(departureTime);
+    const haltMinutes =
+      idx === 0 ? 0 : Math.max(0, depM >= arrM ? depM - arrM : depM + 1440 - arrM);
+    const station = STATION_BY_CODE.get(stationCode);
+    return {
+      stationCode,
+      stationName: station?.name ?? stationCode,
+      arrivalTime,
+      departureTime,
+      haltMinutes,
+      dayOffset: Number(dayStr) || 0,
+      distanceKm: Number(distStr) || 0,
+      platform: String(1 + ((baseHash + idx) % 6)),
+    };
+  });
+
+  const totalDistKm = Math.max(80, stops[stops.length - 1]?.distanceKm ?? 400);
+  const fareForClass = (code: ClassCode): number => {
+    switch (code) {
+      case '1A':
+        return Math.max(1450, Math.round(totalDistKm * 2.85));
+      case '2A':
+        return Math.max(760, Math.round(totalDistKm * 1.72));
+      case '3A':
+        return Math.max(460, Math.round(totalDistKm * 1.18));
+      case '3E':
+        return Math.max(410, Math.round(totalDistKm * 1.08));
+      case 'EC':
+        return Math.max(680, Math.round(totalDistKm * 2.25));
+      case 'CC':
+        return Math.max(260, Math.round(totalDistKm * 1.15));
+      case '2S':
+        return Math.max(110, Math.round(totalDistKm * 0.42));
+      case 'SL':
+      default:
+        return Math.max(120, Math.round(totalDistKm * 0.44));
+    }
+  };
+
+  const classCodes = classesCompact.split(',').filter(Boolean) as ClassCode[];
+  const classes: SeedClassProfile[] = classCodes.map((classCode, idx) => {
+    const roll = (baseHash + idx * 31) % 10;
+    const isSlOr3a = classCode === 'SL' || classCode === '3A';
+    if (isSlOr3a && roll < 2) {
+      return {
+        classCode,
+        baseFarePerPax: fareForClass(classCode),
+        status: 'GNWL',
+        availableCount: 0,
+        waitlistPosition: 14 + ((baseHash + idx) % 18),
+        racPosition: 0,
+      };
+    }
+    if (isSlOr3a && roll === 2) {
+      return {
+        classCode,
+        baseFarePerPax: fareForClass(classCode),
+        status: 'RAC',
+        availableCount: 0,
+        waitlistPosition: 0,
+        racPosition: 5 + ((baseHash + idx) % 8),
+      };
+    }
+    return {
+      classCode,
+      baseFarePerPax: fareForClass(classCode),
+      status: 'AVL',
+      availableCount: 6 + ((baseHash + idx * 7) % 42),
+      waitlistPosition: 0,
+      racPosition: 0,
+    };
+  });
+
+  return {
+    trainNumber,
+    trainName,
+    trainType,
+    punctualityScore,
+    hasPantry: hasPantryFlag === 1,
+    runningDays: ALL_DAYS,
+    stops,
+    classes,
+  };
+}
+
+const handcraftedNumbers = new Set(HANDCRAFTED_TRAINS.map((t) => t.trainNumber));
+const expandedTrains: SeedTrainTemplate[] = [...HANDCRAFTED_TRAINS];
+for (const row of rawAllIndiaTrains as unknown as readonly CompactTrainTuple[]) {
+  if (!handcraftedNumbers.has(row[0])) {
+    expandedTrains.push(decodeDataMeetTrain(row));
+  }
+}
+
+export const SEED_TRAINS: readonly SeedTrainTemplate[] = expandedTrains;
+
+export const TRAIN_BY_NUMBER: ReadonlyMap<string, SeedTrainTemplate> = new Map(
+  SEED_TRAINS.map((t) => [t.trainNumber, t])
+);
+
+const stopIndexMap = new Map<string, ReadonlyMap<string, number>>();
+const trainsByStation = new Map<string, SeedTrainTemplate[]>();
+
+for (const template of SEED_TRAINS) {
+  const idxMap = new Map<string, number>();
+  for (let idx = 0; idx < template.stops.length; idx += 1) {
+    const code = template.stops[idx]!.stationCode;
+    if (!idxMap.has(code)) {
+      idxMap.set(code, idx);
+      let bucket = trainsByStation.get(code);
+      if (!bucket) {
+        bucket = [];
+        trainsByStation.set(code, bucket);
+      }
+      bucket.push(template);
+    }
+  }
+  stopIndexMap.set(template.trainNumber, idxMap);
+}
+
+export const TRAIN_STOP_INDEX: ReadonlyMap<string, ReadonlyMap<string, number>> = stopIndexMap;
+export const TRAINS_AT_STATION: ReadonlyMap<string, readonly SeedTrainTemplate[]> = trainsByStation;

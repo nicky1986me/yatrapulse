@@ -146,6 +146,7 @@ export function recommendAlternateRoutes(
     if (leg1.probability < 70) continue;
     for (const leg2 of input.secondLegs) {
       if (leg2.probability < 70) continue;
+      if (leg1.trainNumber === leg2.trainNumber) continue;
       if (leg1.to !== leg2.from) continue;
 
       const layover = computeLayoverMinutes(
@@ -232,12 +233,43 @@ export function recommendAlternateRoutes(
     });
   }
 
-  return suggestions
-    .sort((a, b) => {
-      if (b.combinedConfirmationProbability !== a.combinedConfirmationProbability) {
-        return b.combinedConfirmationProbability - a.combinedConfirmationProbability;
-      }
-      return a.totalFareInr - b.totalFareInr;
-    })
-    .slice(0, 5);
+  const sorted = [...suggestions].sort((a, b) => {
+    if (b.combinedConfirmationProbability !== a.combinedConfirmationProbability) {
+      return b.combinedConfirmationProbability - a.combinedConfirmationProbability;
+    }
+    return a.totalFareInr - b.totalFareInr;
+  });
+
+  // Preserve representation across recommendation strategies before capping at 5
+  const selected: AlternateRouteSuggestion[] = [];
+  const selectedIds = new Set<string>();
+  const kindPriority: AlternateRouteSuggestion['kind'][] = [
+    'BOARDING_EXTEND',
+    'CLASS_SWITCH',
+    'SPLIT_RAIL',
+    'NEARBY_TERMINAL',
+  ];
+
+  for (const kind of kindPriority) {
+    const firstOfKind = sorted.find((s) => s.kind === kind && !selectedIds.has(s.id));
+    if (firstOfKind) {
+      selected.push(firstOfKind);
+      selectedIds.add(firstOfKind.id);
+    }
+  }
+
+  for (const candidate of sorted) {
+    if (selected.length >= 5) break;
+    if (!selectedIds.has(candidate.id)) {
+      selected.push(candidate);
+      selectedIds.add(candidate.id);
+    }
+  }
+
+  return selected.sort((a, b) => {
+    if (b.combinedConfirmationProbability !== a.combinedConfirmationProbability) {
+      return b.combinedConfirmationProbability - a.combinedConfirmationProbability;
+    }
+    return a.totalFareInr - b.totalFareInr;
+  });
 }

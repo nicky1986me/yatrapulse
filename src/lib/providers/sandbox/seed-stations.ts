@@ -539,6 +539,56 @@ const CURATED_STATIONS: readonly Station[] = [
     isMajorHub: true,
     aliases: ['kanyakumari', 'cape comorin'],
   },
+  {
+    code: 'SHM',
+    name: 'Shalimar',
+    city: 'Kolkata',
+    state: 'West Bengal',
+    zone: 'SER',
+    isMajorHub: true,
+    aliases: ['kolkata', 'shalimar', 'howrah'],
+    nearbyGroup: 'KOLKATA',
+  },
+  {
+    code: 'ANVT',
+    name: 'Anand Vihar Terminal',
+    city: 'New Delhi',
+    state: 'Delhi',
+    zone: 'NR',
+    isMajorHub: true,
+    aliases: ['delhi', 'anand vihar'],
+    nearbyGroup: 'DELHI_NCR',
+  },
+  {
+    code: 'KYN',
+    name: 'Kalyan Junction',
+    city: 'Mumbai',
+    state: 'Maharashtra',
+    zone: 'CR',
+    isMajorHub: true,
+    aliases: ['mumbai', 'kalyan'],
+    nearbyGroup: 'MUMBAI_MMR',
+  },
+  {
+    code: 'DR',
+    name: 'Dadar Central',
+    city: 'Mumbai',
+    state: 'Maharashtra',
+    zone: 'CR',
+    isMajorHub: false,
+    aliases: ['mumbai', 'dadar'],
+    nearbyGroup: 'MUMBAI_MMR',
+  },
+  {
+    code: 'TNA',
+    name: 'Thane',
+    city: 'Mumbai',
+    state: 'Maharashtra',
+    zone: 'CR',
+    isMajorHub: false,
+    aliases: ['mumbai', 'thane'],
+    nearbyGroup: 'MUMBAI_MMR',
+  },
 ];
 
 const coordMap = new Map<string, readonly [number, number]>();
@@ -569,6 +619,7 @@ const COORD_FALLBACK_ALIASES: ReadonlyArray<readonly [string, string]> = [
   ['MMCT', 'BCT'],
   ['CSMT', 'CSTM'],
   ['VGLJ', 'JHS'],
+  ['PRYJ', 'ALD'],
 ];
 for (const [modernCode, legacyCode] of COORD_FALLBACK_ALIASES) {
   if (!coordMap.has(modernCode)) {

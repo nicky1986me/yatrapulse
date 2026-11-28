@@ -546,7 +546,9 @@ export default function HomePage() {
               {fromStation.city} ({fromStation.code}) → {toStation.city} ({toStation.code})
             </h2>
             <span className="font-mono-code rounded-full border border-[#E5DFD2] bg-white px-3 py-0.5 text-xs font-semibold text-[#475569]">
-              {loading ? 'Loading...' : `${filteredTrains.length} trains`}
+              {loading
+                ? 'Loading...'
+                : `${filteredTrains.length} ${filteredTrains.length === 1 ? 'train' : 'trains'}`}
             </span>
           </div>
 

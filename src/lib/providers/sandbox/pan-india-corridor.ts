@@ -43,17 +43,14 @@ function pickDeterministicTrainNumber(
   return '19999';
 }
 
-export function computeRailDistanceKm(
+export function computeStraightDistanceKm(
   fromCode: string,
   toCode: string,
   coords: ReadonlyMap<string, readonly [number, number]>
-): number {
+): number | null {
   const fromCoords = coords.get(fromCode);
   const toCoords = coords.get(toCode);
-  if (!fromCoords || !toCoords) {
-    const h = hashPair(`${fromCode}->${toCode}`);
-    return 180 + (h % 820);
-  }
+  if (!fromCoords || !toCoords) return null;
 
   const [lat1, lon1] = fromCoords;
   const [lat2, lon2] = toCoords;
@@ -63,7 +60,19 @@ export function computeRailDistanceKm(
     Math.sin(dLat / 2) ** 2 +
     Math.cos(toRadians(lat1)) * Math.cos(toRadians(lat2)) * Math.sin(dLon / 2) ** 2;
   const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-  const straightKm = EARTH_RADIUS_KM * c;
+  return EARTH_RADIUS_KM * c;
+}
+
+export function computeRailDistanceKm(
+  fromCode: string,
+  toCode: string,
+  coords: ReadonlyMap<string, readonly [number, number]>
+): number {
+  const straightKm = computeStraightDistanceKm(fromCode, toCode, coords);
+  if (straightKm === null) {
+    const h = hashPair(`${fromCode}->${toCode}`);
+    return 180 + (h % 820);
+  }
   return Math.max(55, Math.min(3400, Math.round(straightKm * RAIL_CURVATURE_FACTOR)));
 }
 

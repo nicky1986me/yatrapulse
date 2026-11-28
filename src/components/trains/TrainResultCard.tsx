@@ -159,7 +159,7 @@ export function TrainResultCard({ train, onSelectClass }: TrainResultCardProps) 
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
             {train.stops.map((stop, idx) => (
               <div
-                key={stop.stationCode}
+                key={`${stop.stationCode}-${idx}`}
                 className="flex items-start justify-between rounded-xl border border-[#E5DFD2] bg-white p-2.5 text-xs"
               >
                 <div>

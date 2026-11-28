@@ -48,9 +48,17 @@ import {
   STATION_COORDS,
   STATION_SEARCH_INDEX,
 } from './seed-stations';
-import { SEED_TRAINS, type SeedClassProfile, type SeedTrainTemplate } from './seed-trains';
+import {
+  SEED_TRAINS,
+  TRAINS_AT_STATION,
+  TRAIN_BY_NUMBER,
+  TRAIN_STOP_INDEX,
+  type SeedClassProfile,
+  type SeedTrainTemplate,
+} from './seed-trains';
 import {
   buildPanIndiaCorridorTrains,
+  computeStraightDistanceKm,
   resolvePanIndiaCorridorTrain,
 } from './pan-india-corridor';
 import { SEED_FLIGHTS, SEED_HOTELS } from './seed-explore';
@@ -154,8 +162,13 @@ export class SandboxRailProvider implements TravelProviderAdapter {
     fromCode: string,
     toCode: string
   ) {
-    const fromIdx = template.stops.findIndex((s) => s.stationCode === fromCode);
-    const toIdx = template.stops.findIndex((s) => s.stationCode === toCode);
+    const indexedStops = TRAIN_STOP_INDEX.get(template.trainNumber);
+    const fromIdx = indexedStops
+      ? (indexedStops.get(fromCode) ?? -1)
+      : template.stops.findIndex((s) => s.stationCode === fromCode);
+    const toIdx = indexedStops
+      ? (indexedStops.get(toCode) ?? -1)
+      : template.stops.findIndex((s) => s.stationCode === toCode);
     if (fromIdx === -1 || toIdx === -1 || fromIdx >= toIdx) {
       return null;
     }
@@ -169,7 +182,10 @@ export class SandboxRailProvider implements TravelProviderAdapter {
       template.stops[template.stops.length - 1]!.distanceKm
     );
     const distanceRatio = Math.max(0.25, distanceKm / fullDistanceKm);
-    const depMins = parseMinutes(originStop.departureTime, originStop.dayOffset);
+    const originRollsPastMidnight =
+      parseMinutes(originStop.departureTime, 0) < parseMinutes(originStop.arrivalTime, 0);
+    const depDayOffset = originStop.dayOffset + (originRollsPastMidnight ? 1 : 0);
+    const depMins = parseMinutes(originStop.departureTime, depDayOffset);
     const arrMins = parseMinutes(destStop.arrivalTime, destStop.dayOffset);
     const durationMinutes = Math.max(30, arrMins - depMins);
 
@@ -182,7 +198,7 @@ export class SandboxRailProvider implements TravelProviderAdapter {
       distanceKm,
       distanceRatio,
       durationMinutes,
-      arrivalDayOffset: destStop.dayOffset - originStop.dayOffset,
+      arrivalDayOffset: Math.max(0, destStop.dayOffset - depDayOffset),
     };
   }
 
@@ -331,14 +347,15 @@ export class SandboxRailProvider implements TravelProviderAdapter {
     quota: QuotaCode,
     classCode?: ClassCode
   ): TrainService[] {
+    const candidates = TRAINS_AT_STATION.get(fromCode) ?? [];
     return this.buildDirectTrainsFromTemplates(
-      SEED_TRAINS,
+      candidates,
       fromCode,
       toCode,
       journeyDate,
       quota,
       classCode
-    );
+    ).slice(0, 40);
   }
 
   private collectBoardingExtensions(
@@ -353,9 +370,9 @@ export class SandboxRailProvider implements TravelProviderAdapter {
       const hasWaitlisted = direct.classes.some((c) => c.prediction.probability < 75);
       if (!hasWaitlisted) continue;
 
-      const template = SEED_TRAINS.find((t) => t.trainNumber === direct.trainNumber);
+      const template = TRAIN_BY_NUMBER.get(direct.trainNumber);
       if (!template) continue;
-      const fromIdx = template.stops.findIndex((s) => s.stationCode === fromCode);
+      const fromIdx = TRAIN_STOP_INDEX.get(template.trainNumber)?.get(fromCode) ?? -1;
       if (fromIdx <= 0) continue;
 
       const rootCode = template.stops[0]!.stationCode;
@@ -401,75 +418,165 @@ export class SandboxRailProvider implements TravelProviderAdapter {
   ): { firstLegs: SplitLegCandidate[]; secondLegs: SplitLegCandidate[] } {
     const firstLegs: SplitLegCandidate[] = [];
     const secondLegs: SplitLegCandidate[] = [];
+    const fromTrains = TRAINS_AT_STATION.get(fromCode) ?? [];
+    const toTrains = TRAINS_AT_STATION.get(toCode) ?? [];
+    if (fromTrains.length === 0 || toTrains.length === 0) {
+      return { firstLegs, secondLegs };
+    }
 
-    for (const template of SEED_TRAINS) {
-      for (let i = 0; i < template.stops.length; i += 1) {
-        const stopA = template.stops[i]!;
-        for (let j = i + 1; j < template.stops.length; j += 1) {
-          const stopB = template.stops[j]!;
-          if (stopA.stationCode === fromCode && stopB.stationCode !== toCode) {
-            const seg = this.resolveSegment(template, fromCode, stopB.stationCode);
-            if (!seg) continue;
-            for (const c of template.classes) {
-              const avail = this.buildClassAvailability(
-                template,
-                c,
-                seg.distanceRatio,
-                journeyDate,
-                quota,
-                1,
-                seg.fromIdx > 0
-              );
-              if (avail.prediction.probability >= 75) {
-                firstLegs.push({
-                  trainNumber: template.trainNumber,
-                  trainName: template.trainName,
-                  from: fromCode,
-                  to: stopB.stationCode,
-                  departureTime: seg.originStop.departureTime,
-                  arrivalTime: seg.destStop.arrivalTime,
-                  arrivalDayOffset: seg.arrivalDayOffset,
-                  classCode: avail.classCode,
-                  displayStatus: avail.displayStatus,
-                  fareInr: avail.fare.totalFareInr,
-                  probability: avail.prediction.probability,
-                  prediction: avail.prediction,
-                });
-                break;
-              }
-            }
+    const directStraightKm = computeStraightDistanceKm(fromCode, toCode, STATION_COORDS);
+    const isForwardHub = (hubCode: string): boolean => {
+      if (hubCode === fromCode || hubCode === toCode) return false;
+      if (directStraightKm === null) return true;
+      const fromHubKm = computeStraightDistanceKm(fromCode, hubCode, STATION_COORDS);
+      const hubToKm = computeStraightDistanceKm(hubCode, toCode, STATION_COORDS);
+      if (fromHubKm === null || hubToKm === null) return true;
+      return (
+        fromHubKm < directStraightKm - 20 &&
+        hubToKm < directStraightKm - 20 &&
+        fromHubKm + hubToKm <= directStraightKm * 1.45
+      );
+    };
+
+    const reachableFromOrigin = new Set<string>();
+    for (const template of fromTrains) {
+      const idxMap = TRAIN_STOP_INDEX.get(template.trainNumber);
+      const fromIdx = idxMap?.get(fromCode);
+      if (fromIdx === undefined) continue;
+      for (let j = fromIdx + 1; j < template.stops.length; j += 1) {
+        const hubCode = template.stops[j]!.stationCode;
+        if (isForwardHub(hubCode)) {
+          reachableFromOrigin.add(hubCode);
+        }
+      }
+    }
+
+    const commonForwardHubs = new Set<string>();
+    for (const template of toTrains) {
+      const idxMap = TRAIN_STOP_INDEX.get(template.trainNumber);
+      const toIdx = idxMap?.get(toCode);
+      if (toIdx === undefined) continue;
+      const originIdxOnLeg2 = idxMap?.get(fromCode);
+      for (let i = 0; i < toIdx; i += 1) {
+        const hubCode = template.stops[i]!.stationCode;
+        if (!reachableFromOrigin.has(hubCode)) continue;
+        // Skip leg2 if it backtracks from hub through the requested origin station
+        if (originIdxOnLeg2 !== undefined && originIdxOnLeg2 > i && originIdxOnLeg2 < toIdx) {
+          continue;
+        }
+        commonForwardHubs.add(hubCode);
+      }
+    }
+
+    if (commonForwardHubs.size === 0) {
+      return { firstLegs, secondLegs };
+    }
+
+    const maxLegs = 36;
+    const maxPerTrain = 2;
+    const maxPerHub = 4;
+    const firstHubCounts = new Map<string, number>();
+    const secondHubCounts = new Map<string, number>();
+
+    for (const template of fromTrains) {
+      if (firstLegs.length >= maxLegs) break;
+      const idxMap = TRAIN_STOP_INDEX.get(template.trainNumber);
+      const fromIdx = idxMap?.get(fromCode);
+      if (fromIdx === undefined) continue;
+      const destIdxOnLeg1 = idxMap?.get(toCode);
+      let trainLegs = 0;
+      for (
+        let j = fromIdx + 1;
+        j < template.stops.length && firstLegs.length < maxLegs && trainLegs < maxPerTrain;
+        j += 1
+      ) {
+        if (destIdxOnLeg1 !== undefined && destIdxOnLeg1 <= j) continue;
+        const hubCode = template.stops[j]!.stationCode;
+        if (!commonForwardHubs.has(hubCode)) continue;
+        if ((firstHubCounts.get(hubCode) ?? 0) >= maxPerHub) continue;
+        const seg = this.resolveSegment(template, fromCode, hubCode);
+        if (!seg) continue;
+        for (const c of template.classes) {
+          const avail = this.buildClassAvailability(
+            template,
+            c,
+            seg.distanceRatio,
+            journeyDate,
+            quota,
+            1,
+            seg.fromIdx > 0
+          );
+          if (avail.prediction.probability >= 75) {
+            firstLegs.push({
+              trainNumber: template.trainNumber,
+              trainName: template.trainName,
+              from: fromCode,
+              to: hubCode,
+              departureTime: seg.originStop.departureTime,
+              arrivalTime: seg.destStop.arrivalTime,
+              arrivalDayOffset: seg.arrivalDayOffset,
+              classCode: avail.classCode,
+              displayStatus: avail.displayStatus,
+              fareInr: avail.fare.totalFareInr,
+              probability: avail.prediction.probability,
+              prediction: avail.prediction,
+            });
+            trainLegs += 1;
+            firstHubCounts.set(hubCode, (firstHubCounts.get(hubCode) ?? 0) + 1);
+            break;
           }
-          if (stopA.stationCode !== fromCode && stopB.stationCode === toCode) {
-            const seg = this.resolveSegment(template, stopA.stationCode, toCode);
-            if (!seg) continue;
-            for (const c of template.classes) {
-              const avail = this.buildClassAvailability(
-                template,
-                c,
-                seg.distanceRatio,
-                journeyDate,
-                quota,
-                1,
-                seg.fromIdx > 0
-              );
-              if (avail.prediction.probability >= 75) {
-                secondLegs.push({
-                  trainNumber: template.trainNumber,
-                  trainName: template.trainName,
-                  from: stopA.stationCode,
-                  to: toCode,
-                  departureTime: seg.originStop.departureTime,
-                  arrivalTime: seg.destStop.arrivalTime,
-                  arrivalDayOffset: seg.arrivalDayOffset,
-                  classCode: avail.classCode,
-                  displayStatus: avail.displayStatus,
-                  fareInr: avail.fare.totalFareInr,
-                  probability: avail.prediction.probability,
-                  prediction: avail.prediction,
-                });
-                break;
-              }
-            }
+        }
+      }
+    }
+
+    for (const template of toTrains) {
+      if (secondLegs.length >= maxLegs) break;
+      const idxMap = TRAIN_STOP_INDEX.get(template.trainNumber);
+      const toIdx = idxMap?.get(toCode);
+      if (toIdx === undefined) continue;
+      const originIdxOnLeg2 = idxMap?.get(fromCode);
+      let trainLegs = 0;
+      for (
+        let i = 0;
+        i < toIdx && secondLegs.length < maxLegs && trainLegs < maxPerTrain;
+        i += 1
+      ) {
+        const hubCode = template.stops[i]!.stationCode;
+        if (!commonForwardHubs.has(hubCode)) continue;
+        if ((secondHubCounts.get(hubCode) ?? 0) >= maxPerHub) continue;
+        if (originIdxOnLeg2 !== undefined && originIdxOnLeg2 > i && originIdxOnLeg2 < toIdx) {
+          continue;
+        }
+        const seg = this.resolveSegment(template, hubCode, toCode);
+        if (!seg) continue;
+        for (const c of template.classes) {
+          const avail = this.buildClassAvailability(
+            template,
+            c,
+            seg.distanceRatio,
+            journeyDate,
+            quota,
+            1,
+            seg.fromIdx > 0
+          );
+          if (avail.prediction.probability >= 75) {
+            secondLegs.push({
+              trainNumber: template.trainNumber,
+              trainName: template.trainName,
+              from: hubCode,
+              to: toCode,
+              departureTime: seg.originStop.departureTime,
+              arrivalTime: seg.destStop.arrivalTime,
+              arrivalDayOffset: seg.arrivalDayOffset,
+              classCode: avail.classCode,
+              displayStatus: avail.displayStatus,
+              fareInr: avail.fare.totalFareInr,
+              probability: avail.prediction.probability,
+              prediction: avail.prediction,
+            });
+            trainLegs += 1;
+            secondHubCounts.set(hubCode, (secondHubCounts.get(hubCode) ?? 0) + 1);
+            break;
           }
         }
       }
@@ -536,25 +643,16 @@ export class SandboxRailProvider implements TravelProviderAdapter {
     );
 
     let finalTrains = trains;
-    let alternateRoutes = recommendAlternateRoutes({
-      from: from.code,
-      to: to.code,
-      preferredClass: query.classCode,
-      directTrains: fullCatalogDirect,
-      firstLegs,
-      secondLegs,
-      nearbyTrains,
-      boardingExtensions,
-    });
+    let directCatalogForAlts = fullCatalogDirect;
 
-    if (fullCatalogDirect.length === 0 && alternateRoutes.length === 0) {
+    if (fullCatalogDirect.length === 0) {
       const corridorTemplates = buildPanIndiaCorridorTrains(
         from,
         to,
         STATION_COORDS,
         CURATED_TRAIN_NUMBERS
       );
-      const corridorCatalog = this.buildDirectTrainsFromTemplates(
+      directCatalogForAlts = this.buildDirectTrainsFromTemplates(
         corridorTemplates,
         from.code,
         to.code,
@@ -570,18 +668,19 @@ export class SandboxRailProvider implements TravelProviderAdapter {
             query.quota,
             query.classCode
           )
-        : corridorCatalog;
-      alternateRoutes = recommendAlternateRoutes({
-        from: from.code,
-        to: to.code,
-        preferredClass: query.classCode,
-        directTrains: corridorCatalog,
-        firstLegs: [],
-        secondLegs: [],
-        nearbyTrains: [],
-        boardingExtensions: [],
-      });
+        : directCatalogForAlts;
     }
+
+    const alternateRoutes = recommendAlternateRoutes({
+      from: from.code,
+      to: to.code,
+      preferredClass: query.classCode,
+      directTrains: directCatalogForAlts,
+      firstLegs,
+      secondLegs,
+      nearbyTrains,
+      boardingExtensions,
+    });
 
     return {
       route: { from, to, journeyDate: query.date },
@@ -681,7 +780,7 @@ export class SandboxRailProvider implements TravelProviderAdapter {
   }
 
   async quoteFare(input: FareQuoteQuery): Promise<FareBreakdown> {
-    const template = SEED_TRAINS.find((t) => t.trainNumber === input.trainNumber);
+    const template = TRAIN_BY_NUMBER.get(input.trainNumber);
     if (!template) {
       throw new NotFoundError('TRAIN_NOT_FOUND', `Train ${input.trainNumber} not found`);
     }
@@ -728,7 +827,7 @@ export class SandboxRailProvider implements TravelProviderAdapter {
     }
 
     const template =
-      SEED_TRAINS.find((t) => t.trainNumber === request.trainNumber) ??
+      TRAIN_BY_NUMBER.get(request.trainNumber) ??
       resolvePanIndiaCorridorTrain(
         request.trainNumber,
         fromStation,

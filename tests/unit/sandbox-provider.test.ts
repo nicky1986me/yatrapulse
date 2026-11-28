@@ -221,4 +221,55 @@ describe('SandboxRailProvider booking & PNR lifecycle', () => {
     expect(booking.to).toBe('MAO');
     expect(booking.bookingStatus).toBe('CONFIRMED');
   });
+
+  it('returns multiple real CPH -> HWH trains and filters out backward split routes via BSP/R', async () => {
+    const provider = new SandboxRailProvider(
+      createSandboxStore(),
+      () => new Date('2026-11-27T06:00:00Z')
+    );
+    const res = await provider.searchTrains({
+      from: 'CPH',
+      to: 'HWH',
+      date: '2026-12-16',
+      quota: 'GN',
+    });
+
+    expect(res.trains.length).toBeGreaterThanOrEqual(4);
+    expect(res.trains.some((t) => t.trainNumber === '12809')).toBe(true);
+    expect(res.trains.some((t) => t.trainNumber === '12129')).toBe(true);
+
+    const splits = res.alternateRoutes.filter((a) => a.kind === 'SPLIT_RAIL');
+    for (const split of splits) {
+      expect(split.layoverStationCode).not.toBe('BSP');
+      expect(split.layoverStationCode).not.toBe('R');
+    }
+  });
+
+  it('handles midnight-crossing halts without +24h inflation and deduplicates loop turnaround days', async () => {
+    const provider = new SandboxRailProvider(
+      createSandboxStore(),
+      () => new Date('2026-11-27T06:00:00Z')
+    );
+
+    const midnightHop = await provider.searchTrains({
+      from: 'NDLS',
+      to: 'DKZ',
+      date: '2026-12-10',
+      quota: 'GN',
+    });
+    const jbpSvd = midnightHop.trains.find((t) => t.trainNumber === '11449');
+    expect(jbpSvd).toBeDefined();
+    expect(jbpSvd!.durationMinutes).toBeLessThan(120);
+    expect(jbpSvd!.arrivalDayOffset).toBe(0);
+
+    const tataToSini = await provider.searchTrains({
+      from: 'TATA',
+      to: 'SINI',
+      date: '2026-12-10',
+      quota: 'GN',
+    });
+    const southBihar = tataToSini.trains.find((t) => t.trainNumber === '13288');
+    expect(southBihar).toBeDefined();
+    expect(southBihar!.durationMinutes).toBeLessThan(120);
+  });
 });
