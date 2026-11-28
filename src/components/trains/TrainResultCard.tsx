@@ -7,6 +7,7 @@ import {
   ChevronDown,
   ChevronUp,
   Clock,
+  ExternalLink,
   Radio,
   Sparkles,
   Utensils,
@@ -266,13 +267,25 @@ export function TrainResultCard({ train, onSelectClass }: TrainResultCardProps) 
                   </button>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => onSelectClass(train, cls)}
-                  className="interactive-surface min-h-10 rounded-xl bg-[#0F172A] px-4 text-xs font-bold text-white hover:bg-[#D94E28]"
-                >
-                  Book
-                </button>
+                <div className="flex items-center gap-1.5">
+                  <a
+                    href="https://www.irctc.co.in/nget/train-search"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="interactive-surface inline-flex min-h-10 items-center gap-1 rounded-xl border border-[#E5DFD2] bg-white px-2.5 text-xs font-semibold text-[#475569] hover:border-[#0F172A] hover:text-[#0F172A]"
+                    title="Book directly on official IRCTC portal"
+                  >
+                    <span>IRCTC</span>
+                    <ExternalLink className="h-3 w-3" />
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => onSelectClass(train, cls)}
+                    className="interactive-surface min-h-10 rounded-xl bg-[#0F172A] px-4 text-xs font-bold text-white hover:bg-[#D94E28]"
+                  >
+                    Book
+                  </button>
+                </div>
               </div>
             </div>
           );

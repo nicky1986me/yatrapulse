@@ -78,9 +78,9 @@ export function BookingDrawer({
       berthPreference: 'LB',
     },
   ]);
-  const [contactEmail, setContactEmail] = useState('traveler@example.com');
-  const [contactPhone, setContactPhone] = useState('9876543210');
-  const [irctcUserId, setIrctcUserId] = useState('yatra_demo_id');
+  const [contactEmail, setContactEmail] = useState('');
+  const [contactPhone, setContactPhone] = useState('');
+  const [irctcUserId, setIrctcUserId] = useState('');
   const [freeCancellation, setFreeCancellation] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -116,6 +116,23 @@ export function BookingDrawer({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
+
+    // Client-side validation: ensure passenger name, email, and 10-digit mobile are filled
+    const invalidPax = passengers.find((p) => !p.name.trim() || p.name.trim().length < 2);
+    if (invalidPax) {
+      setErrorMsg('Please enter a valid passenger name (at least 2 characters).');
+      return;
+    }
+    if (!contactEmail.trim() || !contactEmail.includes('@')) {
+      setErrorMsg('Please enter a valid email address for e-ticket delivery.');
+      return;
+    }
+    const cleanPhone = contactPhone.trim().replace(/\D/g, '');
+    if (!/^[6-9]\d{9}$/.test(cleanPhone)) {
+      setErrorMsg('Please enter a valid 10-digit Indian mobile number (starts with 6-9).');
+      return;
+    }
+
     setSubmitting(true);
 
     try {
@@ -134,7 +151,7 @@ export function BookingDrawer({
           berthPreference: p.berthPreference,
         })),
         contactEmail: contactEmail.trim(),
-        contactPhone: contactPhone.trim(),
+        contactPhone: cleanPhone,
         irctcUserId: irctcUserId.trim() || undefined,
         freeCancellation,
         quotedTotalFareInr: liveFare.totalFareInr,
@@ -329,17 +346,18 @@ export function BookingDrawer({
                         htmlFor={`${rowPrefix}-name`}
                         className="block text-[11px] font-semibold text-[#526071]"
                       >
-                        Full Name (as per ID)
+                        Full Name (as per ID) *
                       </label>
                       <input
                         id={`${rowPrefix}-name`}
                         type="text"
                         required
+                        minLength={2}
                         value={pax.name}
                         onChange={(e) =>
                           updatePassenger(pax.clientKey, { name: e.target.value })
                         }
-                        placeholder="e.g. Aarav Sharma"
+                        placeholder="e.g. Aarav Sharma (min 2 chars)"
                         className="mt-1 w-full rounded-xl border border-[#E5DFD2] bg-[#FAF8F4] px-3 py-2 text-sm text-[#0F172A] focus:border-[#D94E28] focus:bg-white focus:outline-none"
                       />
                     </div>
@@ -447,6 +465,7 @@ export function BookingDrawer({
                   id={`${formId}-email`}
                   type="email"
                   required
+                  placeholder="aapka@email.com"
                   value={contactEmail}
                   onChange={(e) => setContactEmail(e.target.value)}
                   className="mt-1 w-full rounded-xl border border-[#E5DFD2] bg-[#FAF8F4] px-3 py-2 text-sm text-[#0F172A] focus:border-[#D94E28] focus:bg-white focus:outline-none"
@@ -464,6 +483,7 @@ export function BookingDrawer({
                   type="tel"
                   required
                   pattern="[6-9][0-9]{9}"
+                  placeholder="10-digit mobile (6xxxxxxxxx)"
                   value={contactPhone}
                   onChange={(e) => setContactPhone(e.target.value)}
                   className="font-mono-code mt-1 w-full rounded-xl border border-[#E5DFD2] bg-[#FAF8F4] px-3 py-2 text-sm text-[#0F172A] focus:border-[#D94E28] focus:bg-white focus:outline-none"
