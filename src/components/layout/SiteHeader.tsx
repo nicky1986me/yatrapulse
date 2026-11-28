@@ -13,6 +13,7 @@ import {
   TrainFront,
   X,
   CheckCircle2,
+  ExternalLink,
   Server,
 } from 'lucide-react';
 
@@ -99,16 +100,29 @@ export function SiteHeader() {
             })}
           </nav>
 
-          <button
-            ref={triggerRef}
-            type="button"
-            onClick={() => setShowAdapterModal(true)}
-            className="interactive-surface flex min-h-10 items-center gap-2 rounded-xl border border-[#E5DFD2] bg-white px-3 py-1.5 text-xs font-semibold text-[#0F172A] shadow-xs hover:border-[#D94E28]/50 hover:bg-[#FFF9F6] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D94E28]"
-          >
-            <span className="h-2 w-2 rounded-full bg-[#0D9468]" />
-            <span className="hidden sm:inline">Sandbox Mode ·</span>
-            <span className="font-mono-code text-[11px] text-[#D94E28]">PSP API Ready</span>
-          </button>
+          <div className="flex items-center gap-2">
+            <a
+              href="https://www.irctc.co.in/nget/train-search"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="interactive-surface inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-[#0D9468] px-3.5 py-1.5 text-xs font-bold text-white shadow-xs hover:bg-[#087451] focus-visible:outline-none"
+              title="Open Official Indian Railways IRCTC Portal"
+            >
+              <span>IRCTC Official</span>
+              <ExternalLink className="h-3.5 w-3.5" />
+            </a>
+
+            <button
+              ref={triggerRef}
+              type="button"
+              onClick={() => setShowAdapterModal(true)}
+              className="interactive-surface flex min-h-10 items-center gap-2 rounded-xl border border-[#E5DFD2] bg-white px-3 py-1.5 text-xs font-semibold text-[#0F172A] shadow-xs hover:border-[#D94E28]/50 hover:bg-[#FFF9F6] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D94E28]"
+            >
+              <span className="h-2 w-2 rounded-full bg-[#0D9468]" />
+              <span className="hidden sm:inline">Direct Mode ·</span>
+              <span className="font-mono-code text-[11px] text-[#0D9468]">IRCTC Ready</span>
+            </button>
+          </div>
         </div>
 
         <nav

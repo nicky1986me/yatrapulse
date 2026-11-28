@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
-import { AlertCircle, Radar, Search, Sparkles, XCircle } from 'lucide-react';
+import { AlertCircle, ExternalLink, Radar, Search, Sparkles, XCircle } from 'lucide-react';
 import type { PnrRecord } from '@/lib/schemas';
 import { ProbabilityRing } from '@/components/ui/ProbabilityRing';
 import { PassengerManifestList } from '@/components/ui/PassengerManifestList';
@@ -186,6 +186,28 @@ function PnrRadarInner() {
               <span className="font-mono-code text-[#D94E28]">{item.pnr}</span> · {item.hint}
             </button>
           ))}
+        </div>
+
+        <div className="mt-5 rounded-2xl border-2 border-[#0D9468]/30 bg-[#ECFDF5] p-4 text-[#065F46]">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <div className="font-bold text-[#065F46] flex items-center gap-1.5">
+                <span>Ministry of Railways Official Real PNR Portal</span>
+              </div>
+              <p className="mt-0.5 text-xs text-[#047857]">
+                For live counter/IRCTC booked tickets, verify real chart preparation, coach, and berth status directly on Indian Railways servers.
+              </p>
+            </div>
+            <a
+              href="https://www.indianrail.gov.in/enquiry/PNR/PnrEnquiry.html"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-[#0D9468] px-4 py-2 text-xs font-bold text-white shadow-xs hover:bg-[#087451]"
+            >
+              <span>Indian Railways PNR Portal ↗</span>
+              <ExternalLink className="h-3.5 w-3.5" />
+            </a>
+          </div>
         </div>
       </section>
 

@@ -9,6 +9,7 @@ import {
   Compass,
   Filter,
   Radar,
+  Radio,
   Search,
   ShieldCheck,
   Sparkles,
@@ -342,18 +343,16 @@ export default function HomePage() {
       <section className="rounded-[28px] border border-[#E5DFD2] bg-white shadow-sm">
         <div className="grid grid-cols-1 lg:grid-cols-12">
           <div className="p-6 sm:p-8 lg:col-span-7">
-            <div className="inline-flex items-center gap-2 rounded-full border border-[#E5DFD2] bg-[#FAF8F4] px-3 py-1 text-xs font-semibold text-[#334155]">
+            <div className="inline-flex items-center gap-2 rounded-full border border-[#0D9468]/30 bg-[#ECFDF5] px-3 py-1 text-xs font-semibold text-[#065F46]">
               <ShieldCheck className="h-3.5 w-3.5 text-[#0D9468]" />
-              <span>Authorized-Partner Ready · Confirm-First Rail Engine</span>
+              <span>Official IRCTC Direct Booking &amp; Tatkal Fast-Assistant</span>
             </div>
 
             <h1 className="mt-4 text-3xl font-extrabold tracking-tight text-[#0F172A] sm:text-4xl">
-              Book <span className="font-serif-display italic font-normal text-[#D94E28]">confirmed</span>{' '}
-              rail journeys, not waitlist guesswork.
+              Book directly on <span className="text-[#0D9468]">Official IRCTC</span> with zero guesswork.
             </h1>
             <p className="mt-2 max-w-xl text-sm text-[#475569]">
-              Compare live-style seat availability, transparent confirmation odds, and 2-leg split routes
-              across India&apos;s flagship corridors in one crisp command desk.
+              Search verified Indian Railway timetables, compare real routes, and launch direct official IRCTC booking with pre-filled Tatkal passenger master lists.
             </p>
 
             <div className="mt-5 flex flex-wrap gap-2">
@@ -544,33 +543,65 @@ export default function HomePage() {
             </div>
 
             <div className="mt-5 grid grid-cols-2 gap-3">
+              <a
+                href="https://www.irctc.co.in/nget/train-search"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="interactive-surface group rounded-2xl border border-[#0D9468]/50 bg-[#0D9468]/15 p-3.5 hover:border-[#34D399] hover:bg-[#0D9468]/25"
+              >
+                <div className="flex items-center justify-between">
+                  <TrainFront className="h-4 w-4 text-[#34D399]" />
+                  <span className="font-mono-code text-[10px] text-[#34D399]">OFFICIAL</span>
+                </div>
+                <div className="mt-2 text-sm font-bold text-white">IRCTC Portal ↗</div>
+                <p className="mt-0.5 text-[11px] text-[#94A3B8]">
+                  Direct official booking &amp; ticket download
+                </p>
+              </a>
+
               <Link
                 href="/pnr"
                 className="interactive-surface group rounded-2xl border border-white/10 bg-white/5 p-3.5 hover:border-[#F4A261]/60 hover:bg-white/10"
               >
                 <div className="flex items-center justify-between">
                   <Radar className="h-4 w-4 text-[#F4A261]" />
-                  <span className="font-mono-code text-[10px] text-[#34D399]">LIVE DEMO</span>
+                  <span className="font-mono-code text-[10px] text-[#CBD5E1]">RAILWAYS</span>
                 </div>
-                <div className="mt-2 text-sm font-bold text-white">PNR Radar</div>
+                <div className="mt-2 text-sm font-bold text-white">PNR Status</div>
                 <p className="mt-0.5 text-[11px] text-[#94A3B8]">
-                  Check 10-digit PNR &amp; confirmation odds
+                  Live Ministry of Railways PNR lookup
                 </p>
               </Link>
 
               <Link
-                href="/explore"
+                href="/running-status"
+                className="interactive-surface group rounded-2xl border border-white/10 bg-white/5 p-3.5 hover:border-[#F4A261]/60 hover:bg-white/10"
+              >
+                <div className="flex items-center justify-between">
+                  <Radio className="h-4 w-4 text-[#F4A261]" />
+                  <span className="font-mono-code text-[10px] text-[#CBD5E1]">NTES</span>
+                </div>
+                <div className="mt-2 text-sm font-bold text-white">Running Status</div>
+                <p className="mt-0.5 text-[11px] text-[#94A3B8]">
+                  Live train delay &amp; current station
+                </p>
+              </Link>
+
+              <a
+                href="https://www.irctc.co.in/online-charts/"
+                target="_blank"
+                rel="noopener noreferrer"
                 className="interactive-surface group rounded-2xl border border-white/10 bg-white/5 p-3.5 hover:border-[#F4A261]/60 hover:bg-white/10"
               >
                 <div className="flex items-center justify-between">
                   <Compass className="h-4 w-4 text-[#F4A261]" />
-                  <span className="font-mono-code text-[10px] text-[#CBD5E1]">MMT STYLE</span>
+                  <span className="font-mono-code text-[10px] text-[#34D399]">CHARTS</span>
                 </div>
-                <div className="mt-2 text-sm font-bold text-white">Flights &amp; Stays</div>
+                <div className="mt-2 text-sm font-bold text-white">Vacant Berths ↗</div>
                 <p className="mt-0.5 text-[11px] text-[#94A3B8]">
-                  Backup flights &amp; station-side hotels
+                  Real empty seats after chart preparation
                 </p>
-              </Link>
+              </a>
             </div>
           </div>
         </div>

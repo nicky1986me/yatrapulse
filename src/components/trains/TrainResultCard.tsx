@@ -272,18 +272,19 @@ export function TrainResultCard({ train, onSelectClass }: TrainResultCardProps) 
                     href="https://www.irctc.co.in/nget/train-search"
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="interactive-surface inline-flex min-h-10 items-center gap-1 rounded-xl border border-[#E5DFD2] bg-white px-2.5 text-xs font-semibold text-[#475569] hover:border-[#0F172A] hover:text-[#0F172A]"
+                    className="interactive-surface inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-[#0D9468] px-3 text-xs font-bold text-white shadow-xs hover:bg-[#087451]"
                     title="Book directly on official IRCTC portal"
                   >
-                    <span>IRCTC</span>
+                    <span>Book on IRCTC</span>
                     <ExternalLink className="h-3 w-3" />
                   </a>
                   <button
                     type="button"
                     onClick={() => onSelectClass(train, cls)}
-                    className="interactive-surface min-h-10 rounded-xl bg-[#0F172A] px-4 text-xs font-bold text-white hover:bg-[#D94E28]"
+                    className="interactive-surface min-h-10 rounded-xl border border-[#CBD5E1] bg-white px-2.5 text-xs font-semibold text-[#0F172A] hover:bg-[#F1F5F9]"
+                    title="Open Tatkal fast passenger assistant"
                   >
-                    Book
+                    Tatkal Helper 📋
                   </button>
                 </div>
               </div>
